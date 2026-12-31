@@ -31,6 +31,7 @@ Prathap itself is MIT licensed. It uses these packages unmodified. All allow red
 | Package | Licence |
 |---|---|
 | piv-go | Apache-2.0 |
+| PC/SC headers from pcsc-lite, for building | BSD-3-Clause |
 | golang.org/x/term, golang.org/x/sys | BSD-3-Clause |
 
 ## Fonts

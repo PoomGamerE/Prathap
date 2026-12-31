@@ -16,6 +16,8 @@
 !helper/go.mod
 !helper/go.sum
 !helper/**/*.go
+!helper/build.sh
+!helper/pcsc/**
 !tools/verapdf/pom.xml
 **/__pycache__
 **/node_modules

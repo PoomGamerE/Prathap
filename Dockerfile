@@ -9,26 +9,18 @@ COPY frontend/ ./
 RUN npm run build
 
 # --- helper programs for the computer with the YubiKey --------------------------------------
-FROM --platform=$BUILDPLATFORM golang:1.27-trixie AS helper-base
-# The Linux build links to PC/SC, so it needs that library's x86-64 headers.
-RUN dpkg --add-architecture amd64 \
- && apt-get update \
- && apt-get install -y --no-install-recommends gcc-x86-64-linux-gnu libc6-dev-amd64-cross libpcsclite-dev:amd64 \
- && rm -rf /var/lib/apt/lists/*
+FROM --platform=$BUILDPLATFORM python:3.13-slim-trixie AS zig
+RUN pip install --no-cache-dir --target /opt/zig ziglang==0.17.1
 
-FROM helper-base AS helper
+FROM --platform=$BUILDPLATFORM golang:1.27-trixie AS helper
+COPY --from=zig /opt/zig/ziglang /opt/zig
+ENV PATH=/opt/zig:$PATH
 WORKDIR /src
 COPY helper/go.mod helper/go.sum ./
 RUN go mod download
 COPY helper/ ./
 ARG VERSION=0.1.0
-ENV GOFLAGS=-trimpath LDFLAGS="-s -w -X main.version=${VERSION}"
-RUN mkdir /out \
- && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
-    go build -ldflags "$LDFLAGS" -o /out/prathap-key-windows-amd64.exe . \
- && CGO_ENABLED=1 GOOS=linux GOARCH=amd64 CC=x86_64-linux-gnu-gcc \
-    PKG_CONFIG_LIBDIR=/usr/lib/x86_64-linux-gnu/pkgconfig \
-    go build -ldflags "$LDFLAGS" -o /out/prathap-key-linux-amd64 .
+RUN VERSION=$VERSION ./build.sh /out
 
 # --- PDF/A checker and a Java runtime with only the parts it uses ----------------------------
 FROM --platform=$BUILDPLATFORM maven:3.9-eclipse-temurin-21 AS verapdf

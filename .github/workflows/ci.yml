@@ -54,7 +54,8 @@ jobs:
         working-directory: helper
         run: |
           test -z "$(gofmt -l .)" && go vet ./... && go test ./...
-          go build -trimpath -o bin/prathap-key-linux-amd64 .
+          pip install -q --target ${{ runner.temp }}/zig ziglang==0.17.1
+          PATH="${{ runner.temp }}/zig/ziglang:$PATH" ./build.sh bin
 
       - name: Helper with a simulated card
         run: |
