@@ -379,6 +379,15 @@ input[type="radio"] {
   background: var(--desk);
   font-size: 0.9375rem;
 }
+.notice form {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  width: 100%;
+}
+.notice form > .field {
+  width: 100%;
+}
 .notice.good {
   border-color: var(--good);
   background: var(--good-tint);

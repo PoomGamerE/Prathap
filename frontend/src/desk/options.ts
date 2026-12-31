@@ -2,6 +2,8 @@ import type { Credential, Facts, Level, Start } from "../api";
 import type { Key } from "../i18n";
 
 export type Task = "sign" | "certify" | "timestamp" | "verify";
+/** What the password is asked for: changing the file, opening it, or both with one each. */
+export type LockFor = "edit" | "open" | "both";
 export type Layout = "side" | "below" | "graphic" | "text";
 
 /** Position on a page as the reader sees it: points at 100 %, from the top left corner. */
@@ -35,6 +37,7 @@ export interface Draft {
   location: string;
   contact: string;
   lock: boolean;
+  lockFor: LockFor;
   openPassword: string;
   ownerPassword: string;
   allow: { print: boolean; copy: boolean; fill: boolean; annotate: boolean };
@@ -68,9 +71,10 @@ export function newDraft(start: Pick<Start, "level" | "language">): Draft {
     location: "",
     contact: "",
     lock: false,
+    lockFor: "edit",
     openPassword: "",
     ownerPassword: "",
-    allow: { print: true, copy: true, fill: true, annotate: true },
+    allow: { print: true, copy: true, fill: false, annotate: false },
     pdfa: "",
     ltv: true,
   };
@@ -120,7 +124,11 @@ export function missing(draft: Draft, task: Task, credentials: Credential[]): Ke
     } else if (!draft.passphrase) return "need.passphrase";
   }
   if (draft.visible && !draft.art && !hasText(draft)) return "need.art";
-  if (draft.lock && !draft.openPassword && !draft.ownerPassword) return "need.lock";
+  if (draft.lock) {
+    const lock = lockOf(draft, task);
+    if (draft.lockFor !== "edit" && !lock.open_password) return "need.lock";
+    if (draft.lockFor !== "open" && !lock.owner_password) return "need.lock";
+  }
   return null;
 }
 
@@ -162,6 +170,22 @@ export function appearanceOf(draft: Draft) {
   };
 }
 
+/** The lock as sent to the server: only the passwords and limits the chosen kind uses. */
+export function lockOf(draft: Draft, task: "sign" | "certify") {
+  const { lockFor, allow, permission } = draft;
+  const limited = lockFor !== "open";
+  // Certifying already says what others may add, so the lock follows it instead of contradicting it.
+  const certify = task === "certify";
+  return {
+    open_password: lockFor === "edit" ? "" : draft.openPassword,
+    owner_password: limited ? draft.ownerPassword : "",
+    allow_print: !limited || allow.print,
+    allow_copy: !limited || allow.copy,
+    allow_fill: !limited || (certify ? permission >= 2 : allow.fill),
+    allow_annotate: !limited || (certify ? permission === 3 : allow.annotate),
+  };
+}
+
 export function signRequest(
   draft: Draft,
   task: "sign" | "certify",
@@ -187,16 +211,7 @@ export function signRequest(
     field: draft.field ? { existing: draft.field } : place,
     appearance: draft.visible ? appearanceOf(draft) : null,
     tsa: draft.tsa,
-    lock: draft.lock
-      ? {
-          open_password: draft.openPassword,
-          owner_password: draft.ownerPassword,
-          allow_print: draft.allow.print,
-          allow_copy: draft.allow.copy,
-          allow_fill: draft.allow.fill,
-          allow_annotate: draft.allow.annotate,
-        }
-      : null,
+    lock: draft.lock ? lockOf(draft, task) : null,
     pdfa: draft.pdfa,
     password,
     timezone,

@@ -15,7 +15,7 @@ import {
 } from "../api";
 import { lookup, useLanguage } from "../i18n";
 import { timezone, useSession } from "../session";
-import { Button, Dialog, Icon, Notice, Problem, Segments, useAction } from "../ui/controls";
+import { Button, Dialog, Icon, Notice, PasswordField, Problem, Segments, useAction } from "../ui/controls";
 import { DropZone, PasswordGate } from "./DropZone";
 import {
   appearanceOf,
@@ -23,6 +23,7 @@ import {
   clampFrame,
   type Draft,
   firstFrame,
+  lockOf,
   missing,
   newDraft,
   signRequest,
@@ -33,6 +34,8 @@ import { openPdf, type PDFDocumentProxy, type PDFPageProxy, toPdfRect, toViewRec
 import { type Done, ResultPanel, VerifyPanel } from "./Results";
 import { SignatureFrame, useSvgUrl } from "./SignatureFrame";
 import { type PageSize, Viewer } from "./Viewer";
+
+type Show = (document: DocumentInfo, facts: Facts, password: string) => Promise<void>;
 
 interface OpenDocument {
   document: DocumentInfo;
@@ -135,7 +138,7 @@ function Workspace({
   open: OpenDocument;
   draft: Draft;
   setDraft: (update: (draft: Draft) => Draft) => void;
-  show: (document: DocumentInfo, facts: Facts, password: string) => Promise<void>;
+  show: Show;
   onClose: () => void;
 }) {
   const { t } = useLanguage();
@@ -263,6 +266,7 @@ function Workspace({
         return;
       }
       if (task !== "sign" && task !== "certify") return;
+      const lock = lockOf(draft, task);
       const { frame } = draft;
       const page = frame && pages[frame.page];
       const place =
@@ -273,7 +277,7 @@ function Workspace({
         `/documents/${document.id}/sign`,
         signRequest(draft, task, place, password, timezone),
         DONE[task],
-        draft.lock ? draft.ownerPassword || draft.openPassword : password,
+        draft.lock ? lock.owner_password || lock.open_password : password,
       );
       setDraft(carryOver);
     });
@@ -439,6 +443,7 @@ function Workspace({
                 {task === "certify" && obstacle === "already_signed"
                   ? t("blocked.already_signed.certify")
                   : lookup(t, `error.${obstacle}`, "error.unknown", { code: obstacle })}
+                {obstacle === "owner_password" && <EditUnlock document={document} show={show} />}
               </Notice>
             ) : task === "timestamp" ? (
               <TimestampPanel {...{ task, facts, draft, credentials, tsas }} change={changeDraft} />
@@ -514,13 +519,51 @@ function focusMissing(need: string) {
   const selector = {
     "need.passphrase": 'input[name="passphrase"]',
     "need.file": "#need-file",
-    "need.lock": ".indent input",
+    "need.lock": ".indent .with-button input",
     "need.art": ".art-button",
   }[need];
   const panel = window.document.querySelector(".panel");
-  const target = panel?.querySelector<HTMLElement>(selector ?? "select");
+  const fields = [...(panel?.querySelectorAll<HTMLElement>(selector ?? "select") ?? [])];
+  // Of the two passwords a lock can have, go to the one still empty.
+  const target = fields.find((field) => field instanceof HTMLInputElement && !field.value) ?? fields[0];
   target?.focus();
   target?.scrollIntoView({ block: "center" });
+}
+
+/** An edit-locked document opens without its password, so ask for it only when it is needed. */
+function EditUnlock({ document, show }: { document: DocumentInfo; show: Show }) {
+  const { t } = useLanguage();
+  const [password, setPassword] = useState("");
+  const action = useAction();
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        void action.run(async () => {
+          const opened = await api
+            .post<Opened>(`/documents/${document.id}/open`, { password })
+            .catch((error: unknown) => {
+              const wrong = error instanceof ApiError && error.code === "password_wrong";
+              throw wrong ? new ApiError("edit_password_wrong") : error;
+            });
+          if (!opened.facts?.owner) throw new ApiError("edit_password_wrong");
+          await show(opened.document, opened.facts, password);
+        });
+      }}
+    >
+      <PasswordField
+        label={t("lock.owner")}
+        maxLength={1024}
+        required
+        value={password}
+        onChange={setPassword}
+      />
+      <Problem error={action.error} />
+      <Button type="submit" busy={action.busy}>
+        {t("lock.unlock")}
+      </Button>
+    </form>
+  );
 }
 
 function Working({ job, onCancel }: { job: Job; onCancel: () => void }) {

@@ -10,7 +10,7 @@ Sign PDFs on your own server. Documents stay in its memory, are deleted after 30
 
 - **Sign or certify**, visibly or invisibly. Draw the signature, type it, or place a photo, SVG or PDF.
 - **Certification** that forbids changes, or still allows form filling, further signatures or comments.
-- **Lock with a password** (AES-256) before signing.
+- **Lock with a password** (AES-256) before signing: against editing while anyone can still read, against opening, or both.
 - **Timestamps and long-term validation** (PAdES B-B, B-T, B-LT, B-LTA), or a timestamp alone.
 - **PDF/A-2b and 3b**, checked with veraPDF.
 - **Keys** from `.p12`/`.pfx` files, self-made, or on a YubiKey through a small helper for Windows and Linux.

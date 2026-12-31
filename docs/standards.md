@@ -36,6 +36,7 @@ Only the file's structure is changed: metadata, colour profile, forbidden script
 ## Known limits
 
 - SVG gradients, masks, embedded images and live text are not supported. Convert text to outlines, or use PDF or PNG.
+- A lock against editing relies on PDF software respecting it, as Acrobat does. The PDF format has no stronger way to let everyone read but not change. A forced change shows up in the signature.
 - Documents encrypted with a certificate instead of a password cannot be opened.
 - XFA forms are shown by few programs, and not by this one.
 - Up to 5,000 pages and 50 MB by default. For documents over 80 pages, 80 evenly spread pages are compared as images; bytes are always compared in full.

@@ -7,6 +7,7 @@ import {
   clampFrame,
   effectiveLayout,
   firstFrame,
+  lockOf,
   missing,
   newDraft,
   signRequest,
@@ -36,11 +37,46 @@ test("says what is still missing, most basic thing first", () => {
   expect(missing({ ...draft, key: "y" }, "sign", [yubikey])).toBe("need.helper");
   expect(missing({ ...draft, key: "y" }, "sign", [{ ...yubikey, online: true }])).toBeNull();
   const ready = { ...draft, key: "k", passphrase: "x" };
-  expect(missing({ ...ready, lock: true }, "certify", [stored])).toBe("need.lock");
+  const lock = { ...ready, lock: true };
+  expect(missing(lock, "certify", [stored])).toBe("need.lock");
+  expect(missing({ ...lock, ownerPassword: "w" }, "certify", [stored])).toBeNull();
+  expect(missing({ ...lock, lockFor: "open", ownerPassword: "w" }, "sign", [stored])).toBe("need.lock");
+  expect(missing({ ...lock, lockFor: "both", openPassword: "o" }, "sign", [stored])).toBe("need.lock");
   const show = { name: false, date: false, reason: true, location: false, issuer: false };
   expect(missing({ ...ready, show }, "sign", [stored])).toBe("need.art");
   expect(missing({ ...ready, show, visible: false }, "sign", [stored])).toBeNull();
   expect(missing(draft, "timestamp", [])).toBeNull();
+});
+
+test("a lock against editing leaves the file readable", () => {
+  const typed = { ...draft, openPassword: "o", ownerPassword: "w" };
+  expect(lockOf(typed, "sign")).toEqual({
+    open_password: "",
+    owner_password: "w",
+    allow_print: true,
+    allow_copy: true,
+    allow_fill: false,
+    allow_annotate: false,
+  });
+  expect(lockOf({ ...typed, lockFor: "open" }, "sign")).toMatchObject({
+    open_password: "o",
+    owner_password: "",
+    allow_fill: true,
+  });
+  expect(lockOf({ ...typed, lockFor: "both" }, "sign")).toMatchObject({
+    open_password: "o",
+    owner_password: "w",
+  });
+});
+
+test("a lock never contradicts what the certification permits", () => {
+  const limits = (permission: 1 | 2 | 3) => {
+    const lock = lockOf({ ...draft, permission, ownerPassword: "w" }, "certify");
+    return [lock.allow_fill, lock.allow_annotate];
+  };
+  expect(limits(1)).toEqual([false, false]);
+  expect(limits(2)).toEqual([true, false]);
+  expect(limits(3)).toEqual([true, true]);
 });
 
 test("a lock and PDF/A exclude each other", () => {

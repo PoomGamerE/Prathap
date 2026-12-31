@@ -658,7 +658,8 @@ class Services:
                     },
                 },
             )
-            current, password = step, lock.open_password
+            # Whoever locks the file is its owner, so the steps after this one work as the owner.
+            current, password = step, lock.owner_password or lock.open_password
         if current.name != "input.pdf":
             job.stage = "comparing"
             await self._compare(result, options.password, password, current)

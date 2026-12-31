@@ -125,6 +125,38 @@ def test_lock_then_sign(plain, pki, make_request, visible, tmp_path, mode, shown
     assert "successful" in _openssl(data, reader.embedded_signatures[0], pki, tmp_path)
 
 
+@pytest.mark.parametrize("permission", [1, 2, 3])
+def test_edit_lock_leaves_the_file_readable(plain, pki, make_request, tmp_path, permission):
+    """Anyone can open it; only the password lifts the limits, and the certification stays valid."""
+    locked = tmp_path / "locked.pdf"
+    prepare.lock(
+        str(plain),
+        str(locked),
+        None,
+        {
+            "open_password": "",
+            "owner_password": "edit-me",
+            "allow": {"fill": permission >= 2, "annotate": permission == 3},
+        },
+    )
+    # Signed as the owner, the way the service does it.
+    out = run_sign(
+        make_request(locked, mode="certify", permission=permission, level="lta", password="edit-me")
+    )
+    assert [r["verdict"] for r in run_verify(out, pki.root)] == ["valid", "valid"]
+    with pikepdf.open(out) as reader:
+        assert reader.user_password_matched and not reader.owner_password_matched
+        assert reader.allow.print_highres and reader.allow.extract
+        assert not reader.allow.modify_other and not reader.allow.modify_assembly
+        assert reader.allow.modify_form == (permission >= 2)
+        assert reader.allow.modify_annotation == (permission == 3)
+        assert int(reader.Root.Perms.DocMDP.Reference[0].TransformParams.P) == permission
+    with pikepdf.open(out, password="edit-me") as owner:
+        assert owner.owner_password_matched
+    with pytest.raises(pikepdf.PasswordError):
+        pikepdf.open(out, password="wrong")
+
+
 def test_locking_a_signed_file_is_refused(plain, make_request, tmp_path):
     signed = run_sign(make_request(plain))
     for action in (

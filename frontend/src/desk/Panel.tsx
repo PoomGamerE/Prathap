@@ -338,6 +338,8 @@ function ProtectSection({ draft, change, facts, task }: Props) {
   const { t } = useLanguage();
   const { start } = useSession();
   const blocked = blocks(draft, facts, start.pdfa);
+  const opens = draft.lockFor !== "edit";
+  const limits = draft.lockFor !== "open";
   const allow = (patch: Partial<Draft["allow"]>) => change({ allow: { ...draft.allow, ...patch } });
   return (
     <section>
@@ -350,35 +352,55 @@ function ProtectSection({ draft, change, facts, task }: Props) {
       />
       {draft.lock && (
         <div className="indent">
-          <PasswordField
-            label={t("lock.open")}
-            help={t("lock.openHelp")}
-            autoComplete="new-password"
-            maxLength={127}
-            value={draft.openPassword}
-            onChange={(openPassword) => change({ openPassword })}
+          <Radios
+            legend={t("lock.for")}
+            value={draft.lockFor}
+            onChange={(lockFor) => change({ lockFor })}
+            options={(["edit", "open", "both"] as const).map((value) => ({
+              value,
+              label: t(`lock.for.${value}`),
+              help: t(`lock.for.${value}Text`),
+            }))}
           />
-          <PasswordField
-            label={t("lock.owner")}
-            help={t("lock.ownerHelp")}
-            autoComplete="new-password"
-            maxLength={127}
-            value={draft.ownerPassword}
-            onChange={(ownerPassword) => change({ ownerPassword })}
-          />
-          <fieldset className="checks">
-            <legend>{t("lock.allow")}</legend>
-            <Check label={t("lock.print")} checked={draft.allow.print} onChange={(print) => allow({ print })} />
-            <Check label={t("lock.copy")} checked={draft.allow.copy} onChange={(copy) => allow({ copy })} />
-            <Check label={t("lock.fill")} checked={draft.allow.fill} onChange={(fill) => allow({ fill })} />
-            <Check
-              label={t("lock.annotate")}
-              checked={draft.allow.annotate}
-              onChange={(annotate) => allow({ annotate })}
+          {opens && (
+            <PasswordField
+              label={t("lock.open")}
+              autoComplete="new-password"
+              maxLength={127}
+              value={draft.openPassword}
+              onChange={(openPassword) => change({ openPassword })}
             />
-          </fieldset>
-          <p className="help">{t("lock.allowNote")}</p>
-          <Notice tone="warn">{t("lock.keep")}</Notice>
+          )}
+          {limits && (
+            <>
+              <PasswordField
+                label={t("lock.owner")}
+                help={opens ? t("lock.ownerDiffers") : undefined}
+                autoComplete="new-password"
+                maxLength={127}
+                value={draft.ownerPassword}
+                onChange={(ownerPassword) => change({ ownerPassword })}
+              />
+              <fieldset className="checks">
+                <legend>{t("lock.allow")}</legend>
+                <Check label={t("lock.print")} checked={draft.allow.print} onChange={(print) => allow({ print })} />
+                <Check label={t("lock.copy")} checked={draft.allow.copy} onChange={(copy) => allow({ copy })} />
+                {task === "sign" && (
+                  <>
+                    <Check label={t("lock.fill")} checked={draft.allow.fill} onChange={(fill) => allow({ fill })} />
+                    <Check
+                      label={t("lock.annotate")}
+                      checked={draft.allow.annotate}
+                      onChange={(annotate) => allow({ annotate })}
+                    />
+                  </>
+                )}
+              </fieldset>
+              {task === "certify" && <p className="help">{t("lock.followsPermit")}</p>}
+              <p className="help">{t("lock.allowNote")}</p>
+            </>
+          )}
+          <Notice tone="warn">{t(opens ? "lock.keep" : "lock.keepEdit")}</Notice>
         </div>
       )}
       <Check

@@ -106,8 +106,9 @@ test("certify with a vector image and a password, then open the locked file", as
   await page.getByLabel("กรอกฟอร์มและเซ็นได้").check();
   await page.getByLabel("ล็อกรหัสก่อนรับรอง").check();
   await expect(page.getByLabel(/PDF\/A/).first()).toBeDisabled();
+  await page.getByRole("radio", { name: /ทั้งเปิดและแก้ไข/ }).check();
   await page.getByLabel("รหัสเปิดเอกสาร", { exact: true }).fill("open-me");
-  await page.getByLabel("รหัสเจ้าของ", { exact: true }).fill("owner-secret");
+  await page.getByLabel("รหัสแก้ไข", { exact: true }).fill("owner-secret");
   await page.waitForTimeout(600);
   await shot(page, "8-certify");
   await page.getByRole("button", { name: "รับรองเอกสาร" }).click();
@@ -128,6 +129,41 @@ test("certify with a vector image and a password, then open the locked file", as
   await page.locator(".tasks").getByRole("radio", { name: "ตรวจ", exact: true }).check();
   await expect(page.locator(".verdict").first()).toHaveText("ใช้ได้");
   await accessible(page);
+});
+
+test("a certified file that anyone can read but only the password unlocks for editing", async ({ page }) => {
+  await openSample(page);
+  await side(page, "ตั้งค่าลายเซ็น");
+  await page.locator(".tasks").getByRole("radio", { name: "รับรอง", exact: true }).check();
+  await page.getByLabel("รหัสปลดล็อกใบรับรอง", { exact: true }).fill(PHRASE);
+  await page.getByLabel("ล็อกรหัสก่อนรับรอง").check();
+  await expect(page.getByRole("radio", { name: /จะแก้ไข/ })).toBeChecked();
+  await expect(page.getByLabel("รหัสเปิดเอกสาร", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "รับรองเอกสาร" }).click();
+  await expect(page.getByLabel("รหัสแก้ไข", { exact: true })).toBeFocused();
+  await page.getByLabel("แก้อะไรไม่ได้เลย").check();
+  await page.getByLabel("รหัสแก้ไข", { exact: true }).fill("edit-me");
+  await page.waitForTimeout(400);
+  await accessible(page);
+  await shot(page, "14-edit-lock");
+  await page.getByRole("button", { name: "รับรองเอกสาร" }).click();
+  await expect(page.getByRole("heading", { name: "รับรองเรียบร้อย" })).toBeVisible();
+  await expect(page.locator(".verdict").first()).toHaveText("ใช้ได้");
+  const locked = await save(page, "certified-edit-locked");
+
+  // It opens at once, without any password, and asks for one only when something is to be added.
+  await page.getByRole("button", { name: "เปิดเอกสารใหม่" }).click();
+  await page.locator('main input[type="file"]').first().setInputFiles(locked);
+  await expect(page.locator(".page canvas").first()).toBeAttached();
+  await side(page, "ตั้งค่าลายเซ็น");
+  await page.getByLabel("รหัสแก้ไข", { exact: true }).fill("nope");
+  await page.getByRole("button", { name: "ปลดล็อกการแก้ไข" }).click();
+  await expect(page.getByRole("alert")).toHaveText("รหัสแก้ไขไม่ถูกต้อง");
+  await accessible(page);
+  await shot(page, "15-edit-locked");
+  await page.getByLabel("รหัสแก้ไข", { exact: true }).fill("edit-me");
+  await page.getByRole("button", { name: "ปลดล็อกการแก้ไข" }).click();
+  await expect(page.getByLabel("รหัสแก้ไข", { exact: true })).toHaveCount(0);
 });
 
 test("photo of a signature, timestamp only, and a forged file", async ({ page }) => {
