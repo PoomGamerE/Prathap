@@ -543,6 +543,7 @@ progress {
   outline-offset: -2px;
 }
 .page-stack {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -555,6 +556,7 @@ progress {
   background: #fff;
   box-shadow: 0 0 0 1px rgb(0 0 0 / 0.14);
 }
+.page-canvas,
 .page-canvas canvas {
   position: absolute;
   inset: 0;

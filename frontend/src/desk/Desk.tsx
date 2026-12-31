@@ -4,6 +4,7 @@ import {
   api,
   type Credential,
   type DocumentInfo,
+  type EmptyField,
   type Facts,
   followJob,
   type Job,
@@ -50,7 +51,6 @@ async function load(document: DocumentInfo, facts: Facts, password: string): Pro
 }
 
 export default function Desk({ active }: { active: boolean }) {
-  const { t } = useLanguage();
   const { start } = useSession();
   const [progress, setProgress] = useState<number | null>(null);
   const [openError, setOpenError] = useState<unknown>(null);
@@ -113,7 +113,6 @@ export default function Desk({ active }: { active: boolean }) {
         setOpen(null);
         setDraft(carryOver);
       }}
-      documentLabel={t("tab.document")}
     />
   );
 }
@@ -138,7 +137,6 @@ function Workspace({
   setDraft: (update: (draft: Draft) => Draft) => void;
   show: (document: DocumentInfo, facts: Facts, password: string) => Promise<void>;
   onClose: () => void;
-  documentLabel: string;
 }) {
   const { t } = useLanguage();
   const { start } = useSession();
@@ -152,7 +150,7 @@ function Workspace({
   const [downloaded, setDownloaded] = useState(false);
   const [asked, setAsked] = useState(false);
   const [leaving, setLeaving] = useState(false);
-  const [goTo, setGoTo] = useState<{ page: number } | null>(null);
+  const [goTo, setGoTo] = useState<{ page: number; y: number } | null>(null);
   const action = useAction();
   const stop = useRef<AbortController | null>(null);
 
@@ -198,19 +196,26 @@ function Workspace({
     };
   }, [active, waitsForHelper, setDraft]);
 
+  const showField = (field: EmptyField) => {
+    const page = field.page === null ? undefined : pages[field.page];
+    if (page && field.page !== null) setGoTo({ page: field.page, y: toViewRect(page, field.rect).y });
+  };
+
   // A new document starts with its own empty field, or a frame on the last page.
   // biome-ignore lint/correctness/useExhaustiveDependencies: only when the document changes
   useEffect(() => {
     const field = facts.empty_fields.find((candidate) => candidate.visible);
     const last = pages.length - 1;
     const view = pages[last]?.getViewport({ scale: 1 });
+    const frame = view ? firstFrame(last, view) : null;
     change({
       field: field?.name ?? "",
-      frame: view ? firstFrame(last, view) : null,
+      frame,
       ...(facts.can.lock ? { lock: false } : {}),
       ...(facts.can.pdfa ? { pdfa: "" as const } : {}),
     });
-    setGoTo({ page: field?.page ?? (facts.can.sign ? 0 : last) });
+    if (field) showField(field);
+    else if (!facts.can.sign && frame) setGoTo({ page: last, y: frame.y });
   }, [document.id]);
 
   const signing = task === "sign" || task === "certify";
@@ -343,11 +348,11 @@ function Workspace({
   };
 
   const changeDraft = (patch: Partial<Draft>) => {
-    if (patch.frame && patch.frame.page !== draft.frame?.page) setGoTo({ page: patch.frame.page });
-    if (patch.field) {
-      const page = facts.empty_fields.find((f) => f.name === patch.field)?.page;
-      if (page !== null && page !== undefined) setGoTo({ page });
+    if (patch.frame && patch.frame.page !== draft.frame?.page) {
+      setGoTo({ page: patch.frame.page, y: patch.frame.y });
     }
+    const field = facts.empty_fields.find((candidate) => candidate.name === patch.field);
+    if (field) showField(field);
     change(patch);
   };
 

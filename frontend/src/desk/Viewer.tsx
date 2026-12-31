@@ -21,8 +21,8 @@ export function Viewer({
   pages: PDFPageProxy[];
   /** Drawn on top of a page, in a layer that is `scale` pixels per point. */
   children?: (page: number, size: PageSize, scale: number) => ReactNode;
-  /** Scrolls to this page whenever the object changes. */
-  goTo?: { page: number } | null;
+  /** Scrolls here whenever the object changes; `y` is in points from the top of the page. */
+  goTo?: { page: number; y: number } | null;
 }) {
   const t = useT();
   const scroller = useRef<HTMLDivElement>(null);
@@ -79,11 +79,12 @@ export function Viewer({
   };
 
   const ready = scale > 0;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: zooming must not scroll back
   useEffect(() => {
-    if (!goTo || !ready) return;
-    scroller.current
-      ?.querySelector(`[data-page="${goTo.page}"]`)
-      ?.scrollIntoView({ block: "center", behavior: "instant" });
+    const element = scroller.current;
+    const page = element?.querySelector<HTMLElement>(`[data-page="${goTo?.page}"]`);
+    if (!goTo || !element || !page) return;
+    element.scrollTop = page.offsetTop + goTo.y * scale - element.clientHeight * 0.6;
   }, [goTo, ready]);
 
   const step = ZOOM.indexOf(zoom);
@@ -170,7 +171,7 @@ const PageCanvas = memo(function PageCanvas({
     if (!element) return;
     const observer = new IntersectionObserver(
       ([entry]) => setNear(entry?.isIntersecting ?? false),
-      { rootMargin: "800px 0px" },
+      { root: element.closest(".pages"), rootMargin: "800px 0px" },
     );
     observer.observe(element);
     return () => observer.disconnect();
