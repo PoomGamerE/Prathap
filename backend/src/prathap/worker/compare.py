@@ -8,6 +8,8 @@ from typing import Any
 
 import pypdfium2 as pdfium
 
+from ..errors import AppError
+
 MAX_COMPARED_PAGES = 80
 
 
@@ -40,7 +42,11 @@ def compare_pages(
     original: str, result: str, original_password: str | None, result_password: str | None
 ) -> dict[str, Any]:
     """Render page content without annotations and compare it pixel for pixel."""
-    a = pdfium.PdfDocument(original, password=original_password or None)
+    try:
+        a = pdfium.PdfDocument(original, password=original_password or None)
+    except pdfium.PdfiumError as exc:
+        # Too broken to be drawn, so there is nothing to compare a result with.
+        raise AppError("pdf_damaged") from exc
     b = pdfium.PdfDocument(result, password=result_password or None)
     try:
         if len(a) != len(b):

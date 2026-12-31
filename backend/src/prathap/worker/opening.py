@@ -36,6 +36,11 @@ def reader_for(handle: Any, password: str | None) -> PdfFileReader:
             reader = PdfFileReader(handle, strict=strict)
             _unlock(reader, password)
             _ = reader.root["/Pages"]
+            if reader.xrefs.hybrid_xrefs_present:
+                # Microsoft Word writes these. pyHanko signs and checks them only when told
+                # to be lenient, because readers older than PDF 1.5 skip part of the file.
+                # The file itself has passed the strict parser by now.
+                reader.strict = False
             return reader
         except AppError:
             raise
