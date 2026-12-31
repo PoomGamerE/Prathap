@@ -221,6 +221,7 @@ function Workspace({
   const signing = task === "sign" || task === "certify";
   const obstacle = task === "verify" ? "" : facts.can[task];
   const repair = facts.needs_repair;
+  const signed = facts.signatures.filter((item) => item.kind !== "timestamp").length;
   const need = signing ? missing(draft, task, credentials) : task === "timestamp" && !tsas.length ? "error.tsa_missing" : null;
   const working = job !== null;
 
@@ -373,7 +374,7 @@ function Workspace({
                 t("doc.pages", { count: pages.length }),
                 facts.locked && t("doc.locked"),
                 facts.pdfa && `PDF/A-${facts.pdfa}`,
-                facts.signatures.length > 0 && t("doc.signatures", { count: facts.signatures.length }),
+                signed > 0 && t("doc.signatures", { count: signed }),
               ]
                 .filter(Boolean)
                 .join(" · ")}

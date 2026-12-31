@@ -63,6 +63,30 @@ export function liftInk(pixels: Uint8ClampedArray, width: number, height: number
   }
 }
 
+/** The part of the picture that is not see-through, with a little air around it. */
+export function inkBounds(pixels: Uint8ClampedArray, width: number, height: number) {
+  let [left, top, right, bottom] = [width, height, -1, -1];
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if ((pixels[(y * width + x) * 4 + 3] ?? 0) < 60) continue;
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+      top = Math.min(top, y);
+      bottom = Math.max(bottom, y);
+    }
+  }
+  if (right < 0) return { x: 0, y: 0, width, height };
+  const air = 4;
+  const x = Math.max(0, left - air);
+  const y = Math.max(0, top - air);
+  return {
+    x,
+    y,
+    width: Math.min(width, right + air + 1) - x,
+    height: Math.min(height, bottom + air + 1) - y,
+  };
+}
+
 export async function withoutPaper(file: Blob): Promise<Blob> {
   const bitmap = await createImageBitmap(file);
   const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
@@ -75,7 +99,10 @@ export async function withoutPaper(file: Blob): Promise<Blob> {
   bitmap.close();
   const image = context.getImageData(0, 0, canvas.width, canvas.height);
   liftInk(image.data, canvas.width, canvas.height);
-  context.putImageData(image, 0, 0);
+  const ink = inkBounds(image.data, canvas.width, canvas.height);
+  canvas.width = ink.width;
+  canvas.height = ink.height;
+  context.putImageData(image, -ink.x, -ink.y);
   return new Promise((resolve, reject) =>
     canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("no image"))), "image/png"),
   );

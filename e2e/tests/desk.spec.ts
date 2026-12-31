@@ -50,7 +50,8 @@ test("draw a signature, place it and sign with long-term evidence", async ({ pag
   await accessible(page);
   await shot(page, "3-draw");
   await page.getByRole("button", { name: "ใช้ภาพนี้" }).click();
-  await page.locator(".panel").getByLabel("เหตุผล", { exact: false }).last().fill("อนุมัติเอกสาร");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.getByRole("textbox", { name: /^เหตุผล/ }).fill("อนุมัติเอกสาร");
   await accessible(page);
   await fits(page);
   await shot(page, "4-options");
@@ -82,6 +83,7 @@ test("draw a signature, place it and sign with long-term evidence", async ({ pag
   await expect(page.getByRole("heading", { name: "เซ็นเรียบร้อย" })).toBeVisible();
   await expect(page.locator(".verdict").first()).toHaveText("ใช้ได้");
   await expect(page.getByText("เก็บถาวร (B-LTA)")).toBeVisible();
+  await expect(page.locator(".rows").getByText("อนุมัติเอกสาร")).toBeVisible();
   await accessible(page);
   await shot(page, "6-result");
   await save(page, "drawn-lta");
@@ -100,6 +102,7 @@ test("certify with a vector image and a password, then open the locked file", as
   await page.getByRole("dialog").locator('input[type="file"]').setInputFiles(`${FIXTURES}sign.svg`);
   await expect(page.locator(".art-preview img")).toBeVisible();
   await page.getByRole("button", { name: "ใช้ภาพนี้" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.getByLabel("กรอกฟอร์มและเซ็นได้").check();
   await page.getByLabel("ล็อกรหัสก่อนรับรอง").check();
   await expect(page.getByLabel(/PDF\/A/).first()).toBeDisabled();

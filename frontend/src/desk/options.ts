@@ -217,8 +217,8 @@ export function clampFrame(frame: Frame, page: { width: number; height: number }
 
 /** Bottom right, where signatures usually go, sized for a signature beside three lines. */
 export function firstFrame(page: number, size: { width: number; height: number }): Frame {
-  const width = Math.min(210, size.width * 0.45);
-  const height = Math.min(74, size.height * 0.2);
+  const width = Math.min(250, size.width * 0.48);
+  const height = Math.min(80, size.height * 0.2);
   return clampFrame(
     { page, width, height, x: size.width - width - 48, y: size.height - height - 64 },
     size,

@@ -44,7 +44,7 @@ export function DrawPad({ onChange }: { onChange: (svg: string) => void }) {
   const t = useT();
   const [strokes, setStrokes] = useState<Stroke[]>([]);
   const [ink, setInk] = useState<Ink>("blue");
-  const [width, setWidth] = useState(6);
+  const [width, setWidth] = useState(9);
   const [now, setNow] = useState<Stroke | null>(null);
   const active = useRef<{ id: number; stroke: Stroke } | null>(null);
 
@@ -130,8 +130,8 @@ export function DrawPad({ onChange }: { onChange: (svg: string) => void }) {
           <span>{t("art.width")}</span>
           <input
             type="range"
-            min={3}
-            max={12}
+            min={4}
+            max={16}
             step={1}
             value={width}
             onChange={(event) => {
