@@ -15,7 +15,6 @@ export default defineConfig({
     { name: "tablet-webkit", use: { ...devices["iPad (gen 7)"] }, dependencies: ["setup"] },
     { name: "phone-webkit", use: { ...devices["iPhone 13"] }, dependencies: ["setup"] },
     { name: "phone-chromium", use: { ...devices["Pixel 7"] }, dependencies: ["setup"] },
-  ].map((project) =>
-    project.name === "setup" ? project : { ...project, testMatch: /desk\.spec|pages\.spec/ },
-  ),
+    { name: "tour", testMatch: /tour\.spec/, dependencies: ["setup"] },
+  ].map((project) => ({ testMatch: /desk\.spec|pages\.spec/, ...project })),
 });

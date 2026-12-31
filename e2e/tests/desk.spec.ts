@@ -108,6 +108,7 @@ test("certify with a vector image and a password, then open the locked file", as
   await expect(page.getByLabel(/PDF\/A/).first()).toBeDisabled();
   await page.getByLabel("รหัสเปิดเอกสาร", { exact: true }).fill("open-me");
   await page.getByLabel("รหัสเจ้าของ", { exact: true }).fill("owner-secret");
+  await page.waitForTimeout(600);
   await shot(page, "8-certify");
   await page.getByRole("button", { name: "รับรองเอกสาร" }).click();
   await expect(page.getByRole("heading", { name: "รับรองเรียบร้อย" })).toBeVisible();

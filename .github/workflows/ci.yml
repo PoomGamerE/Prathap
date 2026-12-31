@@ -1,0 +1,121 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 3 * * 1" # public timestamp providers and base images change without us
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Server, client and helper
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.13" }
+      - uses: actions/setup-node@v5
+        with: { node-version: "22" }
+      - uses: actions/setup-go@v6
+        with: { go-version-file: helper/go.mod, cache-dependency-path: helper/go.sum }
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: "21" }
+      - name: Install tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends qpdf libpcsclite-dev pcscd vsmartcard-vpcd
+          pip install -q uv==0.9.18
+          mvn -B -q -f tools/verapdf/pom.xml dependency:copy-dependencies -DoutputDirectory=${{ runner.temp }}/verapdf
+          mvn -B -q -f tools/interop/pom.xml dependency:copy-dependencies -DoutputDirectory=${{ runner.temp }}/dss
+          echo "PRATHAP_VERAPDF_DIR=${{ runner.temp }}/verapdf" >> "$GITHUB_ENV"
+
+      - name: Server
+        working-directory: backend
+        run: |
+          uv sync --frozen
+          uv run ruff check . && uv run ruff format --check .
+          uv run mypy
+          uv run pytest -q
+
+      - name: Web client
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund && npm run build && npm test
+
+      - name: Helper
+        working-directory: helper
+        run: |
+          test -z "$(gofmt -l .)" && go vet ./... && go test ./...
+          go build -trimpath -o bin/prathap-key-linux-amd64 .
+
+      - name: Helper with a simulated card
+        run: |
+          sudo systemctl stop pcscd.socket pcscd.service || true
+          sudo pcscd --disable-polkit && sleep 1
+          backend/.venv/bin/python e2e/yubikey.py helper/bin/prathap-key-linux-amd64 ${{ runner.temp }}/key -v
+
+      - name: Browsers
+        working-directory: e2e
+        env:
+          PYTHON: ${{ github.workspace }}/backend/.venv/bin/python
+          E2E_FILES: ${{ runner.temp }}/files
+        run: npm ci --no-audit --no-fund && ./run.sh
+
+      - name: EU DSS validator
+        run: |
+          check() { (cd "$1" && shift && java -cp "${{ runner.temp }}/dss/*" "$GITHUB_WORKSPACE/tools/interop/Check.java" root.pem "$@") 2>/dev/null | tee -a result.txt; }
+          check ${{ runner.temp }}/key yubikey-9c.pdf yubikey-9a.pdf
+          check ${{ runner.temp }}/files out-desktop-chromium-drawn-lta.pdf out-phone-webkit-drawn-lta.pdf \
+            out-desktop-firefox-certified-locked.pdf::open-me out-tablet-webkit-timestamp-only.pdf
+          test "$(grep -c PASSED result.txt)" = 6
+          check ${{ runner.temp }}/files out-desktop-chromium-forged.pdf | grep FAILED
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: |
+            e2e/shots/*.png
+            e2e/test-results/**
+          retention-days: 14
+
+  windows:
+    name: Helper on Windows
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@v6
+        with: { go-version-file: helper/go.mod, cache-dependency-path: helper/go.sum }
+      - working-directory: helper
+        env: { CGO_ENABLED: "0" }
+        run: |
+          go vet ./...
+          go test ./...
+          go build -trimpath -o prathap-key.exe .
+          ./prathap-key.exe -version
+
+  containers:
+    name: docker compose up -d (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false }
+      - run: docker compose up -d
+      - run: python3 e2e/smoke.py --online
+      - if: always()
+        run: docker compose logs --no-log-prefix app | grep -v "setup code" | tail -50
