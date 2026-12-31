@@ -11,7 +11,7 @@ Every push runs all of this on GitHub Actions, see [ci.yml](../.github/workflows
 | Hostile SVG, images, addresses, cookies, cross-site requests, sandbox | Attacks that must fail | – |
 | The web client: draw, photo, vector, certify, lock, timestamp, check | Chromium, Firefox and WebKit on desktop, tablet and phone sizes | axe, WCAG 2.2 AA |
 | The YubiKey helper | The real program in a terminal, PC/SC, a simulated PIV card | EU DSS 6.5 |
-| `docker compose up -d` from nothing | x86-64 and ARM64, over HTTPS, with public timestamp providers | – |
+| `docker compose up -d` from nothing | x86-64 and ARM64, over HTTPS, with public timestamp providers | veraPDF |
 
 ## Run it yourself
 
