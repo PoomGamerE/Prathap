@@ -20,3 +20,6 @@ tools/**/lib/
 helper/bin/
 *.pdf
 !docs/samples/*.pdf
+frontend/node_modules/
+frontend/dist/
+frontend/public/pdfjs/

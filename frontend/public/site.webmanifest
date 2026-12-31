@@ -1,0 +1,9 @@
+{
+  "name": "Prathap ประทับ",
+  "short_name": "ประทับ",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#e9ebe8",
+  "theme_color": "#fbfbf9",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}
