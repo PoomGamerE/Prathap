@@ -1,0 +1,57 @@
+# docker compose up -d
+# Set SITE_ADDRESS in a file named .env to serve a real address; see .env.example.
+name: prathap
+
+services:
+  app:
+    build: .
+    image: prathap:local
+    restart: unless-stopped
+    environment:
+      PRATHAP_MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-50}
+      PRATHAP_RETENTION_MINUTES: ${RETENTION_MINUTES:-30}
+      PRATHAP_CONCURRENCY: ${CONCURRENCY:-2}
+    volumes:
+      - data:/data
+    tmpfs:
+      # Documents live in memory only and vanish with the container.
+      - /work:size=${WORK_SIZE:-1g},uid=10001,gid=10001,mode=0700,noexec,nosuid,nodev
+      - /tmp:size=64m,noexec,nosuid,nodev
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 256
+    networks: [web]
+    logging: &logging
+      options: { max-size: 10m, max-file: "3" }
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      app: { condition: service_healthy }
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-localhost}
+      MAX_BODY: ${MAX_UPLOAD_MB:-50}MiB
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+      - caddy:/config
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    networks: [web]
+    logging: *logging
+
+volumes:
+  data: # account, certificates (encrypted) and settings: back this one up
+  certificates:
+  caddy:
+
+networks:
+  web:
