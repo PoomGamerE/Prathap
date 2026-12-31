@@ -84,15 +84,15 @@ class AppearanceChoice(Strict):
 class LockChoice(Strict):
     open_password: str = Field("", max_length=127)
     owner_password: str = Field("", max_length=127)
-    allow_print: bool = True
+    allow_print: Literal["none", "low", "high"] = "high"
     allow_copy: bool = True
-    allow_fill: bool = True
-    allow_annotate: bool = False
+    allow_changes: Literal["none", "pages", "forms", "comments", "any"] = "none"
 
 
 class SignOptions(Strict):
     mode: Literal["sign", "certify"] = "sign"
     permission: Literal[1, 2, 3] = 2
+    final: bool = False  # lock the document after signing: nobody can change it or sign again
     key: KeyChoice
     level: Literal["b", "t", "lt", "lta"] = "lta"
     digest: Literal["sha256", "sha384", "sha512"] = "sha256"
@@ -650,12 +650,9 @@ class Services:
                 options={
                     "open_password": lock.open_password,
                     "owner_password": lock.owner_password,
-                    "allow": {
-                        "print": lock.allow_print,
-                        "copy": lock.allow_copy,
-                        "fill": lock.allow_fill,
-                        "annotate": lock.allow_annotate,
-                    },
+                    "print": lock.allow_print,
+                    "copy": lock.allow_copy,
+                    "changes": lock.allow_changes,
                 },
             )
             # Whoever locks the file is its owner, so the steps after this one work as the owner.
@@ -709,7 +706,8 @@ class Services:
             sha256=document.sha256,
             key=key,
             mode=options.mode,
-            permission=options.permission,
+            permission=1 if options.final else options.permission,
+            final=options.final,
             level=options.level,
             digest=options.digest,
             format=options.format,

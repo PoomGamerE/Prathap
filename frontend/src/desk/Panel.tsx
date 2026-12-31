@@ -13,7 +13,20 @@ import {
   TextField,
 } from "../ui/controls";
 import { ArtDialog, ArtImage } from "./ArtDialog";
-import { blocks, type Draft, effectiveLayout, type Layout, ONE_TIME, type Task } from "./options";
+import {
+  blocks,
+  CHANGES,
+  type Changes,
+  changesOf,
+  type Draft,
+  effectiveLayout,
+  type Layout,
+  lockTooWide,
+  ONE_TIME,
+  PRINTING,
+  type Printing,
+  type Task,
+} from "./options";
 
 interface Props {
   task: Task;
@@ -29,7 +42,7 @@ export function SignPanel(props: Props) {
     <>
       <KeySection {...props} />
       <LookSection {...props} />
-      {props.task === "certify" && <PermissionSection {...props} />}
+      <PermissionSection {...props} />
       <LevelSection {...props} />
       <ProtectSection {...props} />
       <MoreSection {...props} />
@@ -149,7 +162,9 @@ function LookSection({ draft, change, facts }: Props) {
         <SelectField
           label={t("look.existing")}
           value={draft.field}
-          onChange={(field) => change({ field })}
+          onChange={(field) =>
+            change({ field, ...(field && facts.signatures.length ? { final: false } : {}) })
+          }
           options={[
             { value: "", label: t("look.newField") },
             ...facts.empty_fields.map((field) => ({
@@ -289,20 +304,31 @@ function LookSection({ draft, change, facts }: Props) {
   );
 }
 
-function PermissionSection({ draft, change }: Props) {
+function PermissionSection({ draft, change, facts, task }: Props) {
   const { t } = useLanguage();
+  const { start } = useSession();
+  const blocked = blocks(draft, facts, start.pdfa).final;
   return (
     <section>
-      <Radios
-        legend={t("permit.title")}
-        value={draft.permission}
-        onChange={(permission) => change({ permission })}
-        options={([1, 2, 3] as const).map((value) => ({
-          value,
-          label: t(`permit.${value}`),
-          help: t(`permit.${value}Text`),
-        }))}
+      <Check
+        label={t(task === "certify" ? "final.titleCertify" : "final.title")}
+        help={t(blocked ?? (task === "certify" ? "final.textCertify" : "final.text"))}
+        checked={draft.final}
+        disabled={blocked !== null}
+        onChange={(final) => change({ final })}
       />
+      {task === "certify" && !draft.final && (
+        <Radios
+          legend={t("permit.title")}
+          value={draft.permission}
+          onChange={(permission) => change({ permission })}
+          options={([2, 3] as const).map((value) => ({
+            value,
+            label: t(`permit.${value}`),
+            help: t(`permit.${value}Text`),
+          }))}
+        />
+      )}
     </section>
   );
 }
@@ -338,6 +364,7 @@ function ProtectSection({ draft, change, facts, task }: Props) {
   const { t } = useLanguage();
   const { start } = useSession();
   const blocked = blocks(draft, facts, start.pdfa);
+  const mode = task === "certify" ? "certify" : "sign";
   const opens = draft.lockFor !== "edit";
   const limits = draft.lockFor !== "open";
   const allow = (patch: Partial<Draft["allow"]>) => change({ allow: { ...draft.allow, ...patch } });
@@ -381,22 +408,20 @@ function ProtectSection({ draft, change, facts, task }: Props) {
                 value={draft.ownerPassword}
                 onChange={(ownerPassword) => change({ ownerPassword })}
               />
-              <fieldset className="checks">
-                <legend>{t("lock.allow")}</legend>
-                <Check label={t("lock.print")} checked={draft.allow.print} onChange={(print) => allow({ print })} />
-                <Check label={t("lock.copy")} checked={draft.allow.copy} onChange={(copy) => allow({ copy })} />
-                {task === "sign" && (
-                  <>
-                    <Check label={t("lock.fill")} checked={draft.allow.fill} onChange={(fill) => allow({ fill })} />
-                    <Check
-                      label={t("lock.annotate")}
-                      checked={draft.allow.annotate}
-                      onChange={(annotate) => allow({ annotate })}
-                    />
-                  </>
-                )}
-              </fieldset>
-              {task === "certify" && <p className="help">{t("lock.followsPermit")}</p>}
+              <SelectField
+                label={t("lock.changes")}
+                value={changesOf(draft, mode)}
+                onChange={(changes) => allow({ changes: changes as Changes })}
+                options={CHANGES.map((value) => ({ value, label: t(`lock.changes.${value}`) }))}
+              />
+              {lockTooWide(draft, mode) && <Notice tone="warn">{t("lock.tooWide")}</Notice>}
+              <SelectField
+                label={t("lock.print")}
+                value={draft.allow.print}
+                onChange={(print) => allow({ print: print as Printing })}
+                options={PRINTING.map((value) => ({ value, label: t(`lock.print.${value}`) }))}
+              />
+              <Check label={t("lock.copy")} checked={draft.allow.copy} onChange={(copy) => allow({ copy })} />
               <p className="help">{t("lock.allowNote")}</p>
             </>
           )}

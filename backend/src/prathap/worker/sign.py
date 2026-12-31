@@ -14,10 +14,19 @@ from cryptography import x509
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, padding, rsa
+from pyhanko.pdf_utils.generic import pdf_name
+from pyhanko.pdf_utils.incremental_writer import IncrementalPdfFileWriter
 from pyhanko.pdf_utils.misc import PdfError
 from pyhanko.pdf_utils.reader import PdfFileReader
 from pyhanko.sign import signers, timestamps
-from pyhanko.sign.fields import MDPPerm, SigFieldSpec, SigSeedSubFilter
+from pyhanko.sign.fields import (
+    FieldMDPAction,
+    FieldMDPSpec,
+    MDPPerm,
+    SigFieldSpec,
+    SigSeedSubFilter,
+    enumerate_sig_fields,
+)
 from pyhanko.sign.general import SigningError
 from pyhanko.sign.signers.pdf_cms import Signer
 from pyhanko.sign.timestamps.common_utils import TimestampRequestError
@@ -34,7 +43,7 @@ from ..errors import AppError
 from ..net import guarded_session
 from . import trust
 from .channel import Channel
-from .opening import signatures_of, writer_for
+from .opening import is_final, signatures_of, writer_for
 
 DIGESTS = ("sha256", "sha384", "sha512")
 LEVELS = ("b", "t", "lt", "lta")
@@ -157,9 +166,31 @@ def _page_rotation(reader: PdfFileReader, index: int) -> int:
 
 
 def _used_names(reader: PdfFileReader) -> set[str]:
-    from pyhanko.sign.fields import enumerate_sig_fields
-
     return {name for name, _, _ in enumerate_sig_fields(reader)}
+
+
+def _lock_all() -> dict[str, Any]:
+    """What Acrobat calls "lock document after signing"."""
+    return {
+        "field_mdp_spec": FieldMDPSpec(FieldMDPAction.ALL),
+        "doc_mdp_update_value": MDPPerm.NO_CHANGES,
+    }
+
+
+def _lock_field(writer: IncrementalPdfFileWriter, name: str, signed: bool) -> None:
+    """Give a field that is already in the document the same lock a new one would get."""
+    reference = next(ref for found, _, ref in enumerate_sig_fields(writer) if found == name)
+    field = reference.get_object()
+    present = field.get("/Lock", {})
+    if present.get("/P") == 1 and present.get("/Action") == "/All":
+        return
+    if signed:
+        # Changing a field that earlier signatures cover would make them look tampered with.
+        raise AppError("final_needs_new_field")
+    lock = SigFieldSpec(name, **_lock_all()).format_lock_dictionary()
+    assert lock is not None
+    field[pdf_name("/Lock")] = writer.add_object(lock)
+    writer.update_container(field)
 
 
 def _style(request: dict[str, Any], rect: list[float], rotation: int) -> DrawingStampStyle:
@@ -218,6 +249,12 @@ async def sign(request: dict[str, Any], channel: Channel) -> dict[str, Any]:
             reader = writer.prev
             assert isinstance(reader, PdfFileReader)
             used = _used_names(reader)
+            earlier = signatures_of(reader)
+            if any(is_final(found) for found in earlier):
+                raise AppError("certified_final")
+            # A certification locks through its own permission; other signatures need a field lock.
+            final = bool(request.get("final")) and not certify
+            extra: dict[str, Any] = _lock_all() if final else {}
             field = request.get("field") or {}
             style = None
             new_field = None
@@ -226,6 +263,8 @@ async def sign(request: dict[str, Any], channel: Channel) -> dict[str, Any]:
                 if existing not in used:
                     raise AppError("field_missing")
                 name = existing
+                if final:
+                    _lock_field(writer, name, bool(earlier))
                 if request.get("appearance"):
                     style = _style(request, field["rect"], _page_rotation(reader, field["page"]))
             else:
@@ -242,9 +281,12 @@ async def sign(request: dict[str, Any], channel: Channel) -> dict[str, Any]:
                         on_page=field["page"],
                         box=tuple(rect),
                         readable_field_name=request.get("readable_name"),
+                        **extra,
                     )
                 else:
-                    new_field = SigFieldSpec(name, readable_field_name=request.get("readable_name"))
+                    new_field = SigFieldSpec(
+                        name, readable_field_name=request.get("readable_name"), **extra
+                    )
 
             meta = signers.PdfSignatureMetadata(
                 field_name=name,
@@ -254,7 +296,7 @@ async def sign(request: dict[str, Any], channel: Channel) -> dict[str, Any]:
                 contact_info=request.get("contact") or None,
                 name=request.get("name") or None,
                 certify=certify,
-                docmdp_permissions=MDPPerm(int(request.get("permission", 2))),
+                docmdp_permissions=MDPPerm(1 if final else int(request.get("permission", 2))),
                 subfilter=SigSeedSubFilter.PADES
                 if pades
                 else SigSeedSubFilter.ADOBE_PKCS7_DETACHED,

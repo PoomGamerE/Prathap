@@ -294,6 +294,33 @@ def test_lock_and_certify(client, key_id, plain, tmp_path):
     assert opened["facts"]["can"]["sign"] == "certified_final"
 
 
+def test_final_signature_and_chosen_limits(client, key_id, plain, tmp_path):
+    import pikepdf
+
+    document = upload(client, plain)["document"]
+    job = finish(
+        client,
+        client.post(
+            f"/api/documents/{document['id']}/sign",
+            json={
+                "final": True,
+                "level": "b",
+                "key": {"id": key_id, "passphrase": PHRASE},
+                "lock": {"owner_password": "edit-me", "allow_print": "low", "allow_copy": False},
+            },
+        ),
+    )
+    assert job["state"] == "done", job
+    result = job["result"]
+    assert result["facts"]["owner"], "whoever locked it goes on as the owner"
+    assert result["facts"]["can"]["sign"] == "certified_final"
+    assert result["report"]["signatures"][0]["permission"] == 1
+    fetch(client, result["document"]["id"], tmp_path / "locked.pdf")
+    with pikepdf.open(tmp_path / "locked.pdf") as pdf:
+        assert pdf.allow.print_lowres and not pdf.allow.print_highres
+        assert not pdf.allow.extract and not pdf.allow.modify_form
+
+
 @pytest.mark.parametrize(("options", "code"), [
     ({"lock": {"open_password": "abcd"}, "pdfa": "2b"}, "pdfa_and_lock"),
     ({"pdfa": "2b"}, "pdfa_checker_missing"),

@@ -31,6 +31,11 @@ def _refuse_if_signed(path: str, password: str | None) -> None:
                     raise AppError("already_signed") from exc
 
 
+#: What the lock lets people do without the owner password, in the steps Acrobat offers.
+CHANGES = ("none", "pages", "forms", "comments", "any")
+PRINTING = ("none", "low", "high")
+
+
 def lock(path: str, output: str, password: str | None, options: dict[str, Any]) -> dict[str, Any]:
     """Encrypt with AES-256 (PDF 2.0, revision 6)."""
     _refuse_if_signed(path, password)
@@ -39,16 +44,18 @@ def lock(path: str, output: str, password: str | None, options: dict[str, Any]) 
         raise AppError("lock_password_missing")
     if user and owner and user == owner:
         raise AppError("lock_passwords_equal")
-    allow = options.get("allow") or {}
+    changes, printing = options.get("changes", "none"), options.get("print", "high")
+    if changes not in CHANGES or printing not in PRINTING:
+        raise ValueError("unknown permission")
     permissions = pikepdf.Permissions(
         accessibility=True,
-        extract=bool(allow.get("copy", True)),
-        print_lowres=bool(allow.get("print", True)),
-        print_highres=bool(allow.get("print", True)),
-        modify_annotation=bool(allow.get("annotate", False)),
-        modify_form=bool(allow.get("fill", True)),
-        modify_assembly=False,
-        modify_other=False,
+        extract=bool(options.get("copy", True)),
+        print_lowres=printing != "none",
+        print_highres=printing == "high",
+        modify_annotation=changes in ("comments", "any"),
+        modify_form=changes in ("forms", "comments", "any"),
+        modify_assembly=changes in ("pages", "any"),
+        modify_other=changes == "any",
     )
     with open_pike(path, password) as pdf:
         if pdf.is_encrypted and not pdf.owner_password_matched:

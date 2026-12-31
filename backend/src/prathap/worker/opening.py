@@ -13,7 +13,7 @@ from pyhanko.pdf_utils.crypt import AuthStatus, PubKeySecurityHandler
 from pyhanko.pdf_utils.incremental_writer import IncrementalPdfFileWriter
 from pyhanko.pdf_utils.misc import PdfError, PdfReadError
 from pyhanko.pdf_utils.reader import PdfFileReader
-from pyhanko.sign.fields import enumerate_sig_fields
+from pyhanko.sign.fields import MDPPerm, enumerate_sig_fields
 from pyhanko.sign.validation.errors import SignatureValidationError
 from pyhanko.sign.validation.pdf_embedded import EmbeddedPdfSignature
 from pyhanko_certvalidator.errors import PathError, ValidationError
@@ -103,6 +103,16 @@ def signatures_of(reader: PdfFileReader) -> list[Found]:
             signature = None
         found.append(Found(name, timestamp, signature))
     return sorted(found, key=lambda f: f.signature.signed_revision if f.signature else 1 << 30)
+
+
+def is_final(found: Found) -> bool:
+    """Whether this signature locked the document against every later change."""
+    if found.timestamp or not found.signature:
+        return False
+    try:
+        return found.signature.docmdp_level == MDPPerm.NO_CHANGES
+    except BROKEN:
+        return False
 
 
 def writer_for(handle: Any, password: str | None) -> IncrementalPdfFileWriter:

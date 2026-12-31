@@ -83,6 +83,113 @@ def test_final_certification_still_accepts_archival_timestamps(plain, pki, make_
     assert [r["verdict"] for r in results] == ["valid"] * 3
 
 
+def _with_fields(plain, tmp_path, *names):
+    """The sample with empty signature fields, as a form designer would leave it."""
+    from pyhanko.pdf_utils.incremental_writer import IncrementalPdfFileWriter
+    from pyhanko.sign.fields import SigFieldSpec, append_signature_field
+
+    path = tmp_path / "fields.pdf"
+    with open(plain, "rb") as source, open(path, "wb") as target:
+        writer = IncrementalPdfFileWriter(source)
+        for i, name in enumerate(names):
+            box = (100, 100 + 100 * i, 300, 160 + 100 * i)
+            append_signature_field(writer, SigFieldSpec(name, on_page=1, box=box))
+        writer.write(target)
+    return path
+
+
+@pytest.mark.parametrize("level", ["b", "lta"])
+@pytest.mark.parametrize("where", ["visible", "invisible", "existing"])
+def test_locking_after_signing(plain, pki, make_request, visible, tmp_path, level, where):
+    source, place = plain, {}
+    if where == "visible":
+        place = visible
+    elif where == "existing":
+        source = _with_fields(plain, tmp_path, "Buyer")
+        [field] = inspect(str(source), None)["empty_fields"]
+        place = {**visible, "field": {"existing": "Buyer", "page": 1, "rect": field["rect"]}}
+    out = run_sign(make_request(source, level=level, final=True, **place))
+    assert compare.is_exact_prefix(str(source), str(out))
+    first = run_verify(out, pki.root)[0]
+    assert (first["verdict"], first["kind"], first["permission"]) == ("valid", "signature", 1)
+    assert "successful" in openssl_verify(out, pki, tmp_path)
+
+    with pikepdf.open(out) as pdf:
+        assert "/Perms" not in pdf.Root, "locked, but not a certification"
+        [field] = [f for f in pdf.Root.AcroForm.Fields if str(f.get("/T")) == first["field"]]
+        assert (field.Lock.Action, field.Lock.P) == ("/All", 1)
+        params = field.V.Reference[0].TransformParams
+        assert (params.Action, params.P) == ("/All", 1)
+
+    facts = inspect(str(out), None)
+    assert facts["can"]["sign"] == "certified_final"
+    assert facts["can"]["timestamp"] == ""
+    with pytest.raises(AppError, match="certified_final"):
+        run_sign(make_request(out, "ec", output=str(tmp_path / "again.pdf")))
+
+
+def test_the_last_of_several_signers_can_lock(plain, pki, make_request, visible, tmp_path):
+    first = run_sign(make_request(_with_fields(plain, tmp_path, "Buyer")))
+    last = {"final": True, "output": str(tmp_path / "last.pdf"), **visible}
+    out = run_sign(make_request(first, "ec", **last))
+    results = run_verify(out, pki.root)
+    assert [r["verdict"] for r in results] == ["valid", "valid"]
+    assert [r.get("permission") for r in results] == [None, 1]
+
+    # A field the first signature already covers cannot take the lock without spoiling it.
+    [field] = inspect(str(first), None)["empty_fields"]
+    last["field"] = {"existing": "Buyer", "page": 1, "rect": field["rect"]}
+    with pytest.raises(AppError, match="final_needs_new_field"):
+        run_sign(make_request(first, "ec", **last))
+
+
+def test_changes_after_the_lock_are_reported(plain, pki, make_request, tmp_path):
+    from pyhanko.pdf_utils.incremental_writer import IncrementalPdfFileWriter
+    from pyhanko.sign.fields import SigFieldSpec, append_signature_field
+
+    for final, verdict in ((False, "valid"), (True, "altered")):
+        out = run_sign(make_request(plain, final=final, output=str(tmp_path / f"{final}.pdf")))
+        changed = tmp_path / f"{final}-changed.pdf"
+        with open(out, "rb") as source, open(changed, "wb") as target:
+            writer = IncrementalPdfFileWriter(source)
+            append_signature_field(writer, SigFieldSpec("Late", on_page=0, box=(50, 50, 150, 90)))
+            writer.write(target)
+        assert run_verify(changed, pki.root)[0]["verdict"] == verdict
+
+
+def test_a_locked_document_still_accepts_archival_timestamps(plain, pki, make_request, tmp_path):
+    first = run_sign(make_request(plain, final=True, level="lta"))
+    out = run_timestamp(
+        {
+            "input": str(first),
+            "output": str(tmp_path / "ts.pdf"),
+            "ltv": True,
+            "tsa": {"url": pki.tsa_url},
+            "roots": [der(pki.root)],
+            "allowed_hosts": ["127.0.0.1"],
+        }
+    )
+    assert [r["verdict"] for r in run_verify(out, pki.root)] == ["valid"] * 3
+
+
+@pytest.mark.parametrize(("changes", "allowed"), [
+    ("none", set()),
+    ("pages", {"modify_assembly"}),
+    ("forms", {"modify_form"}),
+    ("comments", {"modify_form", "modify_annotation"}),
+    ("any", {"modify_assembly", "modify_form", "modify_annotation", "modify_other"}),
+])  # fmt: skip
+@pytest.mark.parametrize("printing", ["none", "low", "high"])
+def test_what_an_edit_lock_allows(plain, tmp_path, changes, allowed, printing):
+    locked = tmp_path / "locked.pdf"
+    options = {"owner_password": "edit-me", "changes": changes, "print": printing, "copy": False}
+    prepare.lock(str(plain), str(locked), None, options)
+    with pikepdf.open(locked) as pdf:
+        found = {name for name in pdf.allow._fields if getattr(pdf.allow, name)}
+    prints = {"none": set(), "low": {"print_lowres"}, "high": {"print_lowres", "print_highres"}}
+    assert found == allowed | prints[printing] | {"accessibility"}
+
+
 def test_certify_must_come_first(plain, make_request, tmp_path):
     first = run_sign(make_request(plain))
     with pytest.raises(AppError, match="already_signed"):
@@ -99,7 +206,7 @@ def test_lock_then_sign(plain, pki, make_request, visible, tmp_path, mode, shown
         str(plain),
         str(locked),
         None,
-        {"open_password": user, "owner_password": owner, "allow": {"print": False}},
+        {"open_password": user, "owner_password": owner, "print": "none"},
     )
     assert compare.compare_pages(str(plain), str(locked), None, user)["same"]
     out = run_sign(
@@ -136,7 +243,7 @@ def test_edit_lock_leaves_the_file_readable(plain, pki, make_request, tmp_path, 
         {
             "open_password": "",
             "owner_password": "edit-me",
-            "allow": {"fill": permission >= 2, "annotate": permission == 3},
+            "changes": {1: "none", 2: "forms", 3: "comments"}[permission],
         },
     )
     # Signed as the owner, the way the service does it.

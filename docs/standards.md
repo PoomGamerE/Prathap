@@ -4,6 +4,7 @@
 |---|---|
 | Signatures | PAdES (ETSI EN 319 142-1): B-B, B-T, B-LT, B-LTA. Older `adbe.pkcs7.detached` as an option. |
 | Certification | DocMDP permissions 1, 2 and 3 (ISO 32000) |
+| Lock after signing | Signature field lock over all fields, no changes permitted (ISO 32000-2) |
 | Timestamps | RFC 3161, `ETSI.RFC3161` document timestamps |
 | Revocation | OCSP and CRL, embedded in the document's DSS |
 | Encryption | AES-256, revision 6 (ISO 32000-2) |

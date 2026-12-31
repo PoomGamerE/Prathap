@@ -141,8 +141,14 @@ test("a certified file that anyone can read but only the password unlocks for ed
   await expect(page.getByLabel("รหัสเปิดเอกสาร", { exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "รับรองเอกสาร" }).click();
   await expect(page.getByLabel("รหัสแก้ไข", { exact: true })).toBeFocused();
-  await page.getByLabel("แก้อะไรไม่ได้เลย").check();
   await page.getByLabel("รหัสแก้ไข", { exact: true }).fill("edit-me");
+  const changes = page.getByLabel("ไม่มีรหัส แก้ได้แค่ไหน");
+  await expect(changes).toHaveValue("forms"); // follows what the certification permits
+  await changes.selectOption("any");
+  await expect(page.getByText("สิทธิ์นี้กว้างกว่าที่ลายเซ็นยอมให้")).toBeVisible();
+  await changes.selectOption("none");
+  await page.getByLabel("ไม่มีรหัส พิมพ์ได้แค่ไหน").selectOption("low");
+  await changes.scrollIntoViewIfNeeded();
   await page.waitForTimeout(400);
   await accessible(page);
   await shot(page, "14-edit-lock");
@@ -164,6 +170,27 @@ test("a certified file that anyone can read but only the password unlocks for ed
   await page.getByLabel("รหัสแก้ไข", { exact: true }).fill("edit-me");
   await page.getByRole("button", { name: "ปลดล็อกการแก้ไข" }).click();
   await expect(page.getByLabel("รหัสแก้ไข", { exact: true })).toHaveCount(0);
+});
+
+test("the last signer locks the document", async ({ page }) => {
+  await openSample(page);
+  await side(page, "ตั้งค่าลายเซ็น");
+  await page.getByLabel("รหัสปลดล็อกใบรับรอง", { exact: true }).fill(PHRASE);
+  await page.getByLabel("ล็อกเอกสารทันทีหลังเซ็น").check();
+  await page.waitForTimeout(400);
+  await shot(page, "16-final");
+  await page.getByRole("button", { name: "เซ็นเอกสาร" }).click();
+  await expect(page.getByRole("heading", { name: "เซ็นเรียบร้อย" })).toBeVisible();
+  await expect(page.locator(".verdict").first()).toHaveText("ใช้ได้");
+  await expect(page.locator(".rows").getByText("แก้อะไรไม่ได้เลย")).toBeVisible();
+  await accessible(page);
+  const final = await save(page, "signed-final");
+
+  await page.getByRole("button", { name: "เปิดเอกสารใหม่" }).click();
+  await page.locator('main input[type="file"]').first().setInputFiles(final);
+  await side(page, "ตั้งค่าลายเซ็น");
+  await expect(page.getByText("เอกสารนี้ถูกล็อกไว้ตอนเซ็นหรือรับรอง")).toBeVisible();
+  await expect(page.getByRole("button", { name: "เซ็นเอกสาร" })).toHaveCount(0);
 });
 
 test("photo of a signature, timestamp only, and a forged file", async ({ page }) => {

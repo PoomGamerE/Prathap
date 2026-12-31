@@ -10,7 +10,7 @@ from pyhanko.sign.fields import enumerate_sig_fields
 from pyhanko.sign.validation import read_certification_data
 
 from ..errors import AppError
-from .opening import open_pike, open_reader, signatures_of
+from .opening import is_final, open_pike, open_reader, signatures_of
 
 MAX_PAGES = 5000
 
@@ -81,11 +81,14 @@ def inspect(path: str, password: str | None) -> dict[str, Any]:
     signatures: list[dict[str, Any]] = []
     empty_fields: list[dict[str, Any]] = []
     permission: int | None = None
+    final = False
     try:
         with open_reader(path, password) as reader:
+            present = signatures_of(reader)
+            final = any(is_final(found) for found in present)
             signatures += [
                 {"field": found.name, "kind": "timestamp" if found.timestamp else "signature"}
-                for found in signatures_of(reader)
+                for found in present
             ]
             for name, value, ref in enumerate_sig_fields(reader):
                 if value is not None:
@@ -115,8 +118,8 @@ def inspect(path: str, password: str | None) -> dict[str, Any]:
             # Reasons are codes; the client explains them.
             "sign": _first(
                 needs_repair and "needs_repair",
+                final and "certified_final",  # no password helps against this one
                 not may_sign and "owner_password",
-                permission == 1 and "certified_final",
             ),
             "certify": _first(
                 needs_repair and "needs_repair",

@@ -4,6 +4,11 @@ import type { Key } from "../i18n";
 export type Task = "sign" | "certify" | "timestamp" | "verify";
 /** What the password is asked for: changing the file, opening it, or both with one each. */
 export type LockFor = "edit" | "open" | "both";
+/** What a locked file still lets people do without the password, in the steps Acrobat offers. */
+export const CHANGES = ["none", "pages", "forms", "comments", "any"] as const;
+export type Changes = (typeof CHANGES)[number];
+export const PRINTING = ["high", "low", "none"] as const;
+export type Printing = (typeof PRINTING)[number];
 export type Layout = "side" | "below" | "graphic" | "text";
 
 /** Position on a page as the reader sees it: points at 100 %, from the top left corner. */
@@ -28,7 +33,9 @@ export interface Draft {
   border: boolean;
   english: boolean;
   displayName: string;
-  permission: 1 | 2 | 3;
+  /** Nobody may change or sign the document after this signature. */
+  final: boolean;
+  permission: 2 | 3;
   level: Level;
   tsa: string;
   digest: "sha256" | "sha384" | "sha512";
@@ -40,7 +47,8 @@ export interface Draft {
   lockFor: LockFor;
   openPassword: string;
   ownerPassword: string;
-  allow: { print: boolean; copy: boolean; fill: boolean; annotate: boolean };
+  /** `changes` is null until chosen; until then it follows what the signature permits. */
+  allow: { print: Printing; copy: boolean; changes: Changes | null };
   pdfa: "" | "2b" | "3b";
   ltv: boolean;
 }
@@ -62,6 +70,7 @@ export function newDraft(start: Pick<Start, "level" | "language">): Draft {
     border: false,
     english: start.language === "en",
     displayName: "",
+    final: false,
     permission: 2,
     level: start.level,
     tsa: "",
@@ -74,7 +83,7 @@ export function newDraft(start: Pick<Start, "level" | "language">): Draft {
     lockFor: "edit",
     openPassword: "",
     ownerPassword: "",
-    allow: { print: true, copy: true, fill: false, annotate: false },
+    allow: { print: "high", copy: true, changes: null },
     pdfa: "",
     ltv: true,
   };
@@ -88,6 +97,7 @@ export function carryOver(draft: Draft): Draft {
     file: null,
     field: "",
     frame: null,
+    final: false,
     lock: false,
     openPassword: "",
     ownerPassword: "",
@@ -133,6 +143,7 @@ export function missing(draft: Draft, task: Task, credentials: Credential[]): Ke
 }
 
 export interface Blocks {
+  final: Key | null;
   lock: Key | null;
   pdfa: Key | null;
 }
@@ -147,6 +158,7 @@ export function blocks(draft: Draft, facts: Facts, checker: boolean): Blocks {
     return null;
   };
   return {
+    final: draft.field && facts.signatures.length ? "blocked.field.final" : null,
     lock: reason("lock") ?? (draft.pdfa ? "blocked.pdfa.lock" : null),
     pdfa:
       reason("pdfa") ??
@@ -170,19 +182,31 @@ export function appearanceOf(draft: Draft) {
   };
 }
 
+/** Certifying already says what others may add, so the lock starts from that. */
+export function changesOf(draft: Draft, task: "sign" | "certify"): Changes {
+  if (draft.allow.changes) return draft.allow.changes;
+  if (draft.final || task === "sign") return "none";
+  return draft.permission === 3 ? "comments" : "forms";
+}
+
+/** Whether someone using what the lock allows would spoil the signature. */
+export function lockTooWide(draft: Draft, task: "sign" | "certify"): boolean {
+  const changes = changesOf(draft, task);
+  if (changes === "none") return false;
+  if (draft.final || changes === "pages" || changes === "any") return true;
+  return task === "certify" && draft.permission === 2 && changes === "comments";
+}
+
 /** The lock as sent to the server: only the passwords and limits the chosen kind uses. */
 export function lockOf(draft: Draft, task: "sign" | "certify") {
-  const { lockFor, allow, permission } = draft;
+  const { lockFor, allow } = draft;
   const limited = lockFor !== "open";
-  // Certifying already says what others may add, so the lock follows it instead of contradicting it.
-  const certify = task === "certify";
   return {
     open_password: lockFor === "edit" ? "" : draft.openPassword,
     owner_password: limited ? draft.ownerPassword : "",
-    allow_print: !limited || allow.print,
+    allow_print: limited ? allow.print : ("high" as const),
     allow_copy: !limited || allow.copy,
-    allow_fill: !limited || (certify ? permission >= 2 : allow.fill),
-    allow_annotate: !limited || (certify ? permission === 3 : allow.annotate),
+    allow_changes: limited ? changesOf(draft, task) : ("any" as const),
   };
 }
 
@@ -197,6 +221,7 @@ export function signRequest(
   return {
     mode: task,
     permission: draft.permission,
+    final: draft.final,
     key: {
       id: once ? "" : draft.key,
       passphrase: draft.passphrase,

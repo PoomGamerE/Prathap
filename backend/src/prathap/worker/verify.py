@@ -279,6 +279,8 @@ async def _one(
         reason=reason,
     )
     if not is_timestamp:
+        if sig.docmdp_level is not None:
+            result["permission"] = sig.docmdp_level.value
         result["level"] = "lt" if complete else ("t" if result["timestamp"] else "b")
     if not intact:
         result["verdict"] = "broken"
