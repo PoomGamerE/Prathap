@@ -1,0 +1,22 @@
+# Never commit keys, certificates or real documents.
+*.p12
+*.pfx
+*.key
+*.pem
+!helper/testdata/*.pem
+.env
+secrets/
+data/
+
+__pycache__/
+*.egg-info/
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+node_modules/
+dist/
+tools/**/lib/
+helper/bin/
+*.pdf
+!docs/samples/*.pdf

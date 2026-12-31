@@ -1,0 +1,310 @@
+"""Every kind of signature the app offers, checked by the app and by OpenSSL."""
+
+from __future__ import annotations
+
+import asyncio
+import io
+
+import pikepdf
+import pytest
+from pyhanko.pdf_utils.reader import PdfFileReader
+
+from prathap.errors import AppError
+from prathap.worker import compare, prepare, sign
+from prathap.worker.inspect import inspect
+
+from .conftest import Silent, _openssl, der, openssl_verify, run_sign, run_timestamp, run_verify
+
+
+@pytest.mark.parametrize("level", ["b", "t", "lt", "lta"])
+@pytest.mark.parametrize("mode", ["sign", "certify"])
+@pytest.mark.parametrize("shown", [True, False], ids=["visible", "invisible"])
+def test_every_level_and_mode(plain, pki, make_request, visible, tmp_path, level, mode, shown):
+    out = run_sign(
+        make_request(plain, level=level, mode=mode, permission=2, **(visible if shown else {}))
+    )
+    assert compare.is_exact_prefix(str(plain), str(out)), "original bytes must stay as they were"
+    pages = compare.compare_pages(str(plain), str(out), None, None)
+    assert pages == {"same": True, "pages": 2, "compared": 2, "different": []}
+
+    results = run_verify(out, pki.root)
+    first = results[0]
+    assert first["verdict"] == "valid", first
+    assert first["level"] == level
+    assert first["kind"] == ("certification" if mode == "certify" else "signature")
+    assert (first["timestamp"] is not None) == (level != "b")
+    assert len(results) == (2 if level == "lta" else 1)
+    assert "successful" in openssl_verify(out, pki, tmp_path)
+
+
+@pytest.mark.parametrize("which", ["signer", "ec"])
+@pytest.mark.parametrize("digest", ["sha256", "sha384", "sha512"])
+def test_keys_and_digests(plain, pki, make_request, tmp_path, which, digest):
+    out = run_sign(make_request(plain, which, digest=digest))
+    [result] = run_verify(out, pki.root)
+    assert (result["verdict"], result["digest"]) == ("valid", digest)
+    assert "successful" in openssl_verify(out, pki, tmp_path)
+
+
+def test_adobe_format(plain, pki, make_request, tmp_path):
+    out = run_sign(make_request(plain, format="cms", level="t"))
+    [result] = run_verify(out, pki.root)
+    assert (result["verdict"], result["format"]) == ("valid", "adbe.pkcs7.detached")
+    with pytest.raises(AppError, match="ltv_needs_pades"):
+        run_sign(make_request(plain, format="cms", level="lt"))
+
+
+@pytest.mark.parametrize("permission", [1, 2, 3])
+def test_certification_controls_later_changes(plain, pki, make_request, tmp_path, permission):
+    first = run_sign(make_request(plain, mode="certify", permission=permission))
+    assert run_verify(first, pki.root)[0]["permission"] == permission
+    again = make_request(first, "ec", output=str(tmp_path / "again.pdf"))
+    if permission == 1:
+        with pytest.raises(AppError, match="certified_final"):
+            run_sign(again)
+        return
+    results = run_verify(run_sign(again), pki.root)
+    assert [r["verdict"] for r in results] == ["valid", "valid"]
+
+
+def test_final_certification_still_accepts_archival_timestamps(plain, pki, make_request, tmp_path):
+    first = run_sign(make_request(plain, mode="certify", permission=1, level="lta"))
+    out = run_timestamp(
+        {
+            "input": str(first),
+            "output": str(tmp_path / "ts.pdf"),
+            "ltv": True,
+            "tsa": {"url": pki.tsa_url},
+            "roots": [der(pki.root)],
+            "allowed_hosts": ["127.0.0.1"],
+        }
+    )
+    results = run_verify(out, pki.root)
+    assert [r["verdict"] for r in results] == ["valid"] * 3
+
+
+def test_certify_must_come_first(plain, make_request, tmp_path):
+    first = run_sign(make_request(plain))
+    with pytest.raises(AppError, match="already_signed"):
+        run_sign(make_request(first, mode="certify", output=str(tmp_path / "x.pdf")))
+
+
+@pytest.mark.parametrize("mode", ["sign", "certify"])
+@pytest.mark.parametrize("shown", [True, False], ids=["visible", "invisible"])
+@pytest.mark.parametrize("passwords", [("open-me", ""), ("", "owner-pw"), ("open-me", "owner-pw")])
+def test_lock_then_sign(plain, pki, make_request, visible, tmp_path, mode, shown, passwords):
+    user, owner = passwords
+    locked = tmp_path / "locked.pdf"
+    prepare.lock(
+        str(plain),
+        str(locked),
+        None,
+        {"open_password": user, "owner_password": owner, "allow": {"print": False}},
+    )
+    assert compare.compare_pages(str(plain), str(locked), None, user)["same"]
+    out = run_sign(
+        make_request(
+            locked, mode=mode, level="lta", password=user or None, **(visible if shown else {})
+        )
+    )
+    assert compare.is_exact_prefix(str(locked), str(out))
+    results = run_verify(out, pki.root, password=user or None)
+    assert [r["verdict"] for r in results] == ["valid", "valid"]
+    assert results[0]["level"] == "lta"
+
+    if user:
+        with pytest.raises(pikepdf.PasswordError):
+            pikepdf.open(out)
+    with pikepdf.open(out, password=user) as pdf:
+        assert pdf.encryption.R == 6
+        assert pdf.encryption.bits == 256
+        assert not pdf.allow.print_highres
+    data = out.read_bytes()
+    reader = PdfFileReader(io.BytesIO(data))
+    reader.decrypt(user)
+    assert "successful" in _openssl(data, reader.embedded_signatures[0], pki, tmp_path)
+
+
+def test_locking_a_signed_file_is_refused(plain, make_request, tmp_path):
+    signed = run_sign(make_request(plain))
+    for action in (
+        lambda: prepare.lock(str(signed), str(tmp_path / "l.pdf"), None, {"open_password": "abcd"}),
+        lambda: prepare.to_pdfa(str(signed), str(tmp_path / "a.pdf"), "2b"),
+        lambda: prepare.repair(str(signed), str(tmp_path / "r.pdf"), None),
+    ):
+        with pytest.raises(AppError, match="already_signed"):
+            action()
+
+
+def test_timestamp_only(plain, pki, tmp_path):
+    request = {
+        "input": str(plain),
+        "output": str(tmp_path / "ts.pdf"),
+        "ltv": False,
+        "tsa": {"url": pki.tsa_url},
+        "roots": [der(pki.root)],
+        "allowed_hosts": ["127.0.0.1"],
+    }
+    out = run_timestamp(request)
+    assert compare.is_exact_prefix(str(plain), str(out))
+    [result] = run_verify(out, pki.root)
+    assert (result["kind"], result["verdict"]) == ("timestamp", "valid")
+    assert result["timestamp"]["by"] == "Test TSA"
+
+
+def test_timestamp_upgrades_a_basic_signature(plain, pki, make_request, tmp_path):
+    signed = run_sign(make_request(plain, level="t"))
+    assert run_verify(signed, pki.root)[0]["level"] == "t"
+    out = run_timestamp(
+        {
+            "input": str(signed),
+            "output": str(tmp_path / "ts.pdf"),
+            "ltv": True,
+            "tsa": {"url": pki.tsa_url},
+            "roots": [der(pki.root)],
+            "allowed_hosts": ["127.0.0.1"],
+        }
+    )
+    assert [r["verdict"] for r in run_verify(out, pki.root)] == ["valid", "valid"]
+    assert run_verify(out, pki.root)[0]["level"] == "lta"
+
+
+def test_ltv_evidence_works_without_the_network(plain, pki, make_request):
+    out = run_sign(make_request(plain, level="lta"))
+    fetched = list(pki.requests)
+    assert "/ocsp" in fetched and "/root.crl" in fetched
+    pki.requests.clear()
+    assert run_verify(out, pki.root)[0]["level"] == "lta"
+    assert pki.requests == [], "verifying must not contact any server"
+
+
+def test_revoked_and_expired_signers(plain, pki, make_request):
+    with pytest.raises(AppError, match="signer_expired"):
+        run_sign(make_request(plain, "expired"))
+    pki.revoked.add(pki.signer.serial_number)
+    with pytest.raises(AppError, match="signer_revoked"):
+        run_sign(make_request(plain, level="lt"))
+
+
+def test_missing_revocation_data_is_an_error_not_a_shrug(plain, pki, make_request):
+    pki.down.update({"/ocsp", "/inter.crl"})
+    with pytest.raises(AppError, match="signer_revocation_unavailable"):
+        run_sign(make_request(plain, level="lt"))
+
+
+def test_timestamp_server_problems(plain, pki, make_request):
+    pki.down.add("/tsa")
+    with pytest.raises(AppError, match="tsa_unreachable"):
+        run_sign(make_request(plain, level="t"))
+    pki.down.clear()
+    with pytest.raises(AppError, match="tsa_untrusted"):
+        # The signer's own chain is accepted as evidence; the timestamp server's is not.
+        request = make_request(plain, level="lt", roots=[])
+        request["key"]["chain"] = []
+        request["key"]["certificate"] = der(pki.self_signed()[1])
+        request["key"]["pkcs8"] = pki.self_signed()[0]
+        run_sign(request)
+
+
+def test_self_signed_certificate_reaches_lta(plain, pki, make_request):
+    key, cert = pki.self_signed()
+    request = make_request(plain, level="lta")
+    request["key"] = {"type": "pkcs8", "pkcs8": key, "certificate": der(cert), "chain": []}
+    out = run_sign(request)
+    stranger = run_verify(out, pki.root)[0]
+    assert (stranger["verdict"], stranger["reason"]) == ("untrusted", "self_signed")
+    assert stranger["intact"] and stranger["level"] == "lta"
+    mine = run_verify(out, pki.root, own=[cert])[0]
+    assert mine["verdict"] == "valid" and mine["own"]
+
+
+def test_chain_is_completed_from_the_certificate(plain, pki, make_request):
+    """A key without its issuers, as on a security key, still gets full evidence."""
+    request = make_request(plain, level="lta")
+    request["key"]["chain"] = []
+    out = run_sign(request)
+    result = run_verify(out, pki.root)[0]
+    assert result["level"] == "lta"
+    assert [c["subject"] for c in result["chain"]] == [
+        "Somchai Test",
+        "Test Issuing CA",
+        "Test Root CA",
+    ]
+
+
+def test_existing_empty_field(plain, pki, make_request, visible, tmp_path):
+    from pyhanko.pdf_utils.incremental_writer import IncrementalPdfFileWriter
+    from pyhanko.sign.fields import SigFieldSpec, append_signature_field
+
+    prepared = tmp_path / "field.pdf"
+    with plain.open("rb") as handle:
+        writer = IncrementalPdfFileWriter(handle)
+        append_signature_field(writer, SigFieldSpec("Buyer", on_page=1, box=(72, 72, 272, 132)))
+        with prepared.open("wb") as target:
+            writer.write(target)
+    facts = inspect(str(prepared), None)
+    [field] = facts["empty_fields"]
+    assert (field["name"], field["page"], field["visible"]) == ("Buyer", 1, True)
+    out = run_sign(
+        make_request(
+            prepared,
+            appearance=visible["appearance"],
+            field={"existing": "Buyer", "page": 1, "rect": field["rect"]},
+        )
+    )
+    [result] = run_verify(out, pki.root)
+    assert (result["field"], result["verdict"]) == ("Buyer", "valid")
+
+
+@pytest.mark.parametrize("rotation", [0, 90, 180, 270])
+def test_visible_signature_on_rotated_page(plain, pki, make_request, visible, tmp_path, rotation):
+    rotated = tmp_path / "rotated.pdf"
+    with pikepdf.open(plain) as pdf:
+        pdf.pages[0].Rotate = rotation
+        pdf.save(rotated)
+    rect = [100, 100, 170, 320] if rotation in (90, 270) else [100, 100, 320, 170]
+    visible["field"]["rect"] = rect
+    out = run_sign(make_request(rotated, **visible))
+    assert run_verify(out, pki.root)[0]["verdict"] == "valid"
+    with pikepdf.open(out) as pdf:
+        form = pdf.pages[0].Annots[0].AP.N
+        # The artwork is always laid out upright as the reader sees it.
+        assert float(form.BBox[2]) == 220 and float(form.BBox[3]) == 70
+        assert ("/Matrix" in form) == (rotation != 0)
+
+
+def test_three_people_sign_in_turn(plain, pki, make_request, tmp_path):
+    current = plain
+    for number, who in enumerate(["signer", "ec", "signer"]):
+        current = run_sign(
+            make_request(current, who, level="t", output=str(tmp_path / f"{number}.pdf"))
+        )
+    results = run_verify(current, pki.root)
+    assert [r["verdict"] for r in results] == ["valid"] * 3
+    assert [r["covers_whole_file"] for r in results] == [False, False, True]
+
+
+def test_remote_key_signature_is_checked_before_use(plain, pki, make_request):
+    import base64
+
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import padding
+
+    class Key(Silent):
+        def __init__(self, honest):
+            super().__init__()
+            self.honest = honest
+
+        async def ask(self, event, **data):
+            body = base64.b64decode(data["data"]) + (b"" if self.honest else b"x")
+            made = pki.signer_key.sign(body, padding.PKCS1v15(), hashes.SHA256())
+            return {"signature": base64.b64encode(made).decode()}
+
+    request = make_request(plain, level="lta")
+    request["key"] = {"type": "remote", "certificate": der(pki.signer), "chain": []}
+    asyncio.run(sign.sign(request, Key(honest=True)))
+    from pathlib import Path
+
+    assert run_verify(Path(request["output"]), pki.root)[0]["level"] == "lta"
+    with pytest.raises(AppError, match="helper_bad_signature"):
+        asyncio.run(sign.sign(request, Key(honest=False)))
