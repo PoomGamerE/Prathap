@@ -1,0 +1,10 @@
+# One port of your choice instead of 80 and 443, for Cloudflare Tunnel or another proxy that
+# adds HTTPS. Turn it on in .env; see .env.example.
+services:
+  caddy:
+    command: caddy run --config /etc/caddy/tunnel.Caddyfile --adapter caddyfile
+    environment:
+      # Where the thing in front writes the visitor's address.
+      CLIENT_IP_HEADER: ${CLIENT_IP_HEADER:-Cf-Connecting-Ip}
+    ports: !override
+      - "${BIND:-127.0.0.1}:${PORT:-8080}:8080"

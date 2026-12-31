@@ -1,0 +1,19 @@
+# One plain HTTP port behind a tunnel or proxy that adds HTTPS; see compose.tunnel.yaml.
+{
+	admin off
+	persist_config off
+	auto_https off
+	servers {
+		# The tunnel runs on this machine or in a neighbouring container. Only from there is
+		# this header believed; anyone else is counted under the address they connect from.
+		trusted_proxies static private_ranges
+		trusted_proxies_strict
+		client_ip_headers {$CLIENT_IP_HEADER:Cf-Connecting-Ip}
+	}
+}
+
+import site.caddy
+
+:8080 {
+	import site
+}

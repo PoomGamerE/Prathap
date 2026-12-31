@@ -2,6 +2,7 @@
 
     python3 e2e/smoke.py            # what works without the internet
     python3 e2e/smoke.py --online   # and long-term signatures with the public providers
+    python3 e2e/smoke.py --tunnel 8080   # the one-port mode, spoken to as Cloudflare Tunnel does
 
 Only needs Python. Uses the containers' own log and certificate authority, no test hooks.
 """
@@ -32,16 +33,18 @@ def compose(*words: str) -> str:
 
 
 class Browser:
-    def __init__(self, authority: str):
-        context = ssl.create_default_context(cafile=authority)
+    def __init__(self, authority: str | None, site: str = SITE, headers: dict[str, str] | None = None):
+        self.site, self.headers = site, headers or {}
+        # Behind a tunnel this script stands in for the tunnel, so it carries secure cookies too.
+        policy = http.cookiejar.DefaultCookiePolicy(secure_protocols=("https", "http"))
         self.open = urllib.request.build_opener(
             urllib.request.ProxyHandler({}),
-            urllib.request.HTTPSHandler(context=context),
-            urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
+            urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=authority)),
+            urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar(policy)),
         ).open
 
     def raw(self, method: str, path: str, body: bytes | None = None, kind: str = "application/json"):
-        request = urllib.request.Request(SITE + path, body, method=method)
+        request = urllib.request.Request(self.site + path, body, {**self.headers}, method=method)
         request.add_header("X-Prathap", "1")
         request.add_header("Content-Type", kind)
         return self.open(request, timeout=200)
@@ -60,12 +63,21 @@ def ok(what: str) -> None:
 
 def main() -> None:
     online = "--online" in sys.argv
+    port = sys.argv[sys.argv.index("--tunnel") + 1] if "--tunnel" in sys.argv else ""
     out = Path(tempfile.mkdtemp())
     authority = out / "root.crt"
+
+    def visitor(address: str) -> Browser:
+        if not port:
+            return Browser(str(authority))
+        headers = {"Host": "sign.example.com", "Origin": "https://sign.example.com"}
+        return Browser(None, f"http://127.0.0.1:{port}", {**headers, "Cf-Connecting-Ip": address})
+
     for _ in range(60):
         try:
-            compose("cp", "caddy:/data/caddy/pki/authorities/local/root.crt", str(authority))
-            page = Browser(str(authority)).raw("GET", "/")
+            if not port:
+                compose("cp", "caddy:/data/caddy/pki/authorities/local/root.crt", str(authority))
+            page = visitor("198.51.100.1").raw("GET", "/")
             break
         except (subprocess.CalledProcessError, OSError):
             time.sleep(1)
@@ -73,9 +85,9 @@ def main() -> None:
         raise SystemExit("FAILED the site never answered")
     policy = page.headers["content-security-policy"]
     assert "script-src 'self'" in policy and "Server" not in page.headers
-    ok("the page loads over HTTPS with a strict content policy")
+    ok(f"the page loads {f'on port {port}' if port else 'over HTTPS'} with a strict content policy")
 
-    web = Browser(str(authority))
+    web = visitor("198.51.100.1")
     token = re.search(r"setup code: (\S+)", compose("logs", "--no-log-prefix", "app"))
     assert token, "no setup code in the log"
     web.call("POST", "/setup", {"token": token[1], "password": PASSWORD, "timezone": "Asia/Bangkok"})
@@ -125,6 +137,19 @@ def main() -> None:
     log = compose("exec", "-T", "app", "python", "-c", PROBE)
     assert "confined" in log, log
     ok(log.strip())
+
+    if port:
+        for _ in range(20):
+            try:
+                visitor("203.0.113.9").raw("POST", "/api/login", b'{"password": "wrong"}')
+            except urllib.error.HTTPError as error:
+                if error.code == 429:
+                    break
+        else:
+            raise SystemExit("FAILED wrong passwords are never slowed down")
+        login = json.dumps({"password": PASSWORD}).encode()
+        assert visitor("198.51.100.2").raw("POST", "/api/login", login).status == 200
+        ok("wrong passwords block the visitor who sent them, not everyone")
 
     if online:
         for tsa in web.call("GET", "/tsa"):

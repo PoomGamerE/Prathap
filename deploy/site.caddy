@@ -1,0 +1,20 @@
+# Everything both ways of serving the site have in common.
+(site) {
+	request_body {
+		max_size {$MAX_BODY:50MiB}
+	}
+	@assets path /assets/* /pdfjs/*
+	encode @assets zstd gzip
+	reverse_proxy app:8000 {
+		# The app counts failed sign-ins per address, so it must see the visitor's own.
+		header_up X-Forwarded-For {client_ip}
+		header_up X-Forwarded-Proto https
+		transport http {
+			response_header_timeout 150s
+		}
+	}
+	header -Server
+	header -Via
+	@public not host localhost
+	header @public Strict-Transport-Security "max-age=31536000"
+}

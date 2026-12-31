@@ -118,5 +118,11 @@ jobs:
         with: { persist-credentials: false }
       - run: docker compose up -d
       - run: python3 e2e/smoke.py --online
+      - name: One port behind a tunnel
+        env: { COMPOSE_FILE: "compose.yaml:compose.tunnel.yaml", PORT: "8090" }
+        run: |
+          docker compose down -v
+          docker compose up -d
+          python3 e2e/smoke.py --tunnel 8090
       - if: always()
         run: docker compose logs --no-log-prefix app | grep -v "setup code" | tail -50

@@ -20,6 +20,22 @@ ssh -L 443:localhost:443 user@server    # พอร์ต 443 อาจต้อ
 
 จากนั้นเปิด `https://localhost` เบราว์เซอร์จะเตือนเรื่องใบรับรอง เพราะเซิร์ฟเวอร์ออกให้ตัวเอง
 
+## Cloudflare Tunnel หรือ proxy ของตัวเอง
+
+ให้เว็บใช้พอร์ตเดียวตามเลขที่ตั้งเอง โดยให้ตัวที่อยู่ข้างหน้าทำ HTTPS แทนได้ ใส่ใน `.env`
+
+```sh
+COMPOSE_FILE=compose.yaml:compose.tunnel.yaml
+PORT=8080
+```
+
+สั่ง `docker compose up -d` แล้วตั้ง public hostname ของ tunnel ให้ชี้ไปที่ `http://localhost:8080` ไม่ต้องเปิดพอร์ตที่ไฟร์วอลล์เลย และไม่ได้ใช้ค่า `SITE_ADDRESS`
+
+- พอร์ตนี้เข้าได้จากในเซิร์ฟเวอร์เท่านั้น ให้เปิดเว็บผ่านที่อยู่ HTTPS เสมอ เพราะเข้าสู่ระบบผ่าน HTTP ธรรมดาไม่ได้
+- ถ้า `cloudflared` อยู่ในคอนเทนเนอร์ของตัวเอง จะมองไม่เห็น `localhost` ของเซิร์ฟเวอร์ ให้สั่ง `docker network connect prathap_web <ชื่อคอนเทนเนอร์>` แล้วชี้ไปที่ `http://caddy:8080`
+- Cloudflare ถอดรหัสข้อมูลระหว่างทาง เอกสารและรหัสที่พิมพ์จึงผ่านเซิร์ฟเวอร์ของเขาในแบบที่อ่านได้ ถ้ารับไม่ได้ ให้ใช้โดเมนกับพอร์ต 80 และ 443 หรืออุโมงค์ SSH ด้านบนแทน
+- ถ้าใช้ proxy อื่นที่ไม่ใช่ Cloudflare ให้ตั้ง `CLIENT_IP_HEADER=X-Forwarded-For` ด้วย ระบบจะได้นับการใส่รหัสผิดแยกตามผู้เข้าชม ถ้า proxy อยู่คนละเครื่อง ให้ตั้ง `BIND` เป็นที่อยู่ที่ proxy ใช้ต่อเข้ามา
+
 ## Oracle Cloud
 
 ที่ Security List ของ subnet (หรือ Network Security Group) ให้เพิ่ม Ingress Rule ของ TCP พอร์ต 80 และ 443 จาก `0.0.0.0/0` ส่วนไฟร์วอลล์ในเครื่อง Docker เปิดให้เอง ถ้ายังเข้าไม่ได้ ดูว่ามีกฎ `REJECT` อยู่เหนือกฎของ Docker หรือไม่ ด้วย `sudo iptables -L FORWARD -n --line-numbers`

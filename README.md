@@ -29,7 +29,7 @@ docker compose up -d
 docker compose logs app | grep "setup code"
 ```
 
-Open your address and enter the setup code. HTTPS is automatic. Ports 80 and 443 must be reachable. Without a domain, see [deployment](docs/deploy.md).
+Open your address and enter the setup code. HTTPS is automatic. Ports 80 and 443 must be reachable. Without a domain, or to use one port behind Cloudflare Tunnel, see [deployment](docs/deploy.md).
 
 ## Good to know
 

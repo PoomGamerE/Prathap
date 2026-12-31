@@ -1,21 +1,11 @@
+# The server's own address, with automatic HTTPS.
 {
 	admin off
 	persist_config off
 }
 
+import site.caddy
+
 {$SITE_ADDRESS:localhost} {
-	request_body {
-		max_size {$MAX_BODY:50MiB}
-	}
-	@assets path /assets/* /pdfjs/*
-	encode @assets zstd gzip
-	reverse_proxy app:8000 {
-		transport http {
-			response_header_timeout 150s
-		}
-	}
-	header -Server
-	header -Via
-	@public not host localhost
-	header @public Strict-Transport-Security "max-age=31536000"
+	import site
 }

@@ -42,6 +42,7 @@ One owner, one server. This page says what is protected, from whom, and what is 
 | Timestamp provider | Levels B-T and up, timestamps | A hash, the server's address, the time |
 | Certificate issuer (OCSP, CRL, issuer certificates) | Levels B-LT and B-LTA | The certificate's serial number, the server's address |
 | Let's Encrypt | With a public address | The site's name, which is published in certificate logs |
+| Cloudflare or another proxy | Only if you put one in front | Everything sent to and from the site, in readable form |
 
 There is no telemetry, and the page loads nothing from other hosts.
 

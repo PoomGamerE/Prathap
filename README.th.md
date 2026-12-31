@@ -29,7 +29,7 @@ docker compose up -d
 docker compose logs app | grep "setup code"
 ```
 
-เปิดเว็บแล้วใส่รหัสตั้งค่าที่ได้ ระบบขอ HTTPS ให้เอง ต้องเปิดพอร์ต 80 และ 443 ถ้าไม่มีโดเมนหรือใช้ Oracle Cloud ดู[คู่มือติดตั้ง](docs/deploy.th.md)
+เปิดเว็บแล้วใส่รหัสตั้งค่าที่ได้ ระบบขอ HTTPS ให้เอง ต้องเปิดพอร์ต 80 และ 443 ถ้าจะใช้พอร์ตเดียวกับ Cloudflare Tunnel ไม่มีโดเมน หรือใช้ Oracle Cloud ดู[คู่มือติดตั้ง](docs/deploy.th.md)
 
 ## ควรรู้ก่อนใช้
 

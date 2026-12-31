@@ -20,6 +20,22 @@ ssh -L 443:localhost:443 user@server    # may need administrator rights for port
 
 Then open `https://localhost`. The browser warns about the certificate, because the server issued it to itself.
 
+## Cloudflare Tunnel, or your own proxy
+
+The site can use one port of your choice, without HTTPS, for something in front that adds it. In `.env`:
+
+```sh
+COMPOSE_FILE=compose.yaml:compose.tunnel.yaml
+PORT=8080
+```
+
+Run `docker compose up -d`, then point the tunnel's public hostname at `http://localhost:8080`. No port has to be open in the firewall, and `SITE_ADDRESS` is not used.
+
+- Only this server can reach the port. Always open the site through its HTTPS address: signing in does not work over plain HTTP.
+- `cloudflared` in a container of its own cannot reach the server's `localhost`. Connect it with `docker network connect prathap_web <its name>` and use `http://caddy:8080`.
+- Cloudflare decrypts the traffic on its way, so documents and passphrases pass through its servers in readable form. If that is not acceptable, use a domain with ports 80 and 443, or the SSH tunnel above.
+- For a proxy other than Cloudflare, also set `CLIENT_IP_HEADER=X-Forwarded-For`, so that failed sign-ins are counted per visitor. If it runs on another machine, set `BIND` to the address it connects to.
+
 ## Oracle Cloud
 
 Add ingress rules for TCP 80 and 443 from `0.0.0.0/0` to the subnet's security list (or network security group). Docker opens the server's own firewall for its ports. If the site still does not answer, check `sudo iptables -L FORWARD -n --line-numbers` for a `REJECT` rule above Docker's.
