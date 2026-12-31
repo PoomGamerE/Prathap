@@ -501,5 +501,8 @@ export const en: Record<Key, string> = {
   "error.typed_text_characters": "This handwriting style has no {characters}",
   "error.art_limit": "You can keep {limit} images. Delete an old one first.",
   "error.art_missing": "The signature image has expired. Please create it again.",
+  "error.password_long": "The password is too long",
+  "error.too_many_jobs": "Several jobs are already running. Wait for them to finish and try again.",
+  "error.job_gone": "This job no longer exists. Please start it again.",
   "error.unknown": "That did not work ({code})",
 };

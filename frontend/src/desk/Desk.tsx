@@ -536,7 +536,7 @@ function Working({ job, onCancel }: { job: Job; onCancel: () => void }) {
         <>
           <p>{t("wait.key")}</p>
           <p className="help">{t("wait.code")}</p>
-          <p className="match-code">{job.code}</p>
+          <p className="match-code">{job.code || "…"}</p>
         </>
       ) : (
         <progress aria-hidden="true" />

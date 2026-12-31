@@ -500,6 +500,9 @@ export const th = {
   "error.typed_text_characters": "แบบตัวเขียนนี้ไม่มีตัวอักษร {characters}",
   "error.art_limit": "เก็บภาพได้ไม่เกิน {limit} ภาพ ลบของเก่าก่อน",
   "error.art_missing": "ภาพลายเซ็นหมดเวลาแล้ว สร้างใหม่อีกครั้ง",
+  "error.password_long": "รหัสยาวเกินไป",
+  "error.too_many_jobs": "มีงานที่กำลังทำอยู่หลายงาน รอให้เสร็จก่อนแล้วลองใหม่",
+  "error.job_gone": "ไม่พบงานนี้แล้ว ลองสั่งใหม่อีกครั้ง",
   "error.unknown": "ทำไม่สำเร็จ ({code})",
 } as const;
 
